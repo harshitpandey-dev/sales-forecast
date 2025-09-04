@@ -308,6 +308,21 @@ class HistoricalSalesView(generics.ListAPIView):
         return queryset
 
 
+class HistoricalSalesDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Get, update, or delete a specific historical sales record"""
+    serializer_class = HistoricalSalesSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return HistoricalSales.objects.filter(
+            company=self.request.user.company
+        ).select_related('item', 'customer')
+
+    def perform_update(self, serializer):
+        # Keep the existing company association
+        serializer.save(company=self.request.user.company)
+
+
 # Dashboard/Analytics Views
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])

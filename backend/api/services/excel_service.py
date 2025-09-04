@@ -539,14 +539,14 @@ class ExcelService:
                     validation_result['data']['_row_number'] = actual_row_num
                     valid_rows.append(validation_result['data'])
                 else:
-                    # Log errors
-                    for error in validation_result['errors']:
-                        UploadErrorLog.objects.create(
-                            upload_log=audit_log,
-                            row_number=actual_row_num,
-                            error_reason=error,
-                            row_data=ExcelService._clean_row_data_for_json(row.to_dict())
-                        )
+                    # Combine all errors for this row into a single error log entry
+                    combined_errors = '; '.join(validation_result['errors'])
+                    UploadErrorLog.objects.create(
+                        upload_log=audit_log,
+                        row_number=actual_row_num,
+                        error_reason=combined_errors,
+                        row_data=ExcelService._clean_row_data_for_json(row.to_dict())
+                    )
                     error_count += 1
                     
             except Exception as e:
@@ -555,7 +555,7 @@ class ExcelService:
                     upload_log=audit_log,
                     row_number=actual_row_num,
                     error_reason=f"Unexpected error: {str(e)}",
-                    row_data=row.to_dict()
+                    row_data=ExcelService._clean_row_data_for_json(row.to_dict())
                 )
                 error_count += 1
         
@@ -1123,23 +1123,23 @@ class ExcelService:
         # Process rows and log errors
         for i, row_data in enumerate(valid_rows):
             if i in row_errors:
-                # Log business rule errors
-                for error_msg in row_errors[i]:
-                    UploadErrorLog.objects.create(
-                        upload_log=audit_log,
-                        row_number=row_data.get('_row_number', i + 2),
-                        error_reason=error_msg,
-                        row_data=json.dumps({
-                            'Date': str(row_data.get('date', '')),
-                            'Invoice Number': row_data.get('invoice_number', ''),
-                            'Customer': row_data.get('customer', ''),
-                            'Item': row_data.get('item', ''),
-                            'Quantity': str(row_data.get('quantity', '')),
-                            'Unit': row_data.get('unit', ''),
-                            'Rate': str(row_data.get('rate', '')),
-                            'Total Value': str(row_data.get('total_value', ''))
-                        }, default=str)
-                    )
+                # Combine all business rule errors for this row into a single error log entry
+                combined_business_errors = '; '.join(row_errors[i])
+                UploadErrorLog.objects.create(
+                    upload_log=audit_log,
+                    row_number=row_data.get('_row_number', i + 2),
+                    error_reason=combined_business_errors,
+                    row_data=json.dumps({
+                        'Date': str(row_data.get('date', '')),
+                        'Invoice Number': row_data.get('invoice_number', ''),
+                        'Customer': row_data.get('customer', ''),
+                        'Item': row_data.get('item', ''),
+                        'Quantity': str(row_data.get('quantity', '')),
+                        'Unit': row_data.get('unit', ''),
+                        'Rate': str(row_data.get('rate', '')),
+                        'Total Value': str(row_data.get('total_value', ''))
+                    }, default=str)
+                )
                 error_count += 1
             else:
                 # Row passed business validation, clean up internal fields

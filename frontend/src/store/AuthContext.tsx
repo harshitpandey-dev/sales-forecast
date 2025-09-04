@@ -1,4 +1,4 @@
-import React, {
+import {
   createContext,
   useContext,
   useReducer,
@@ -6,7 +6,7 @@ import React, {
   ReactNode,
 } from "react";
 import { notifications } from "@mantine/notifications";
-import { apiClient } from "../services/api";
+import { apiClient } from "../utils/api.util";
 
 // Types
 interface User {
@@ -63,8 +63,8 @@ const initialState: AuthState = {
   user: null,
   accessToken: localStorage.getItem("accessToken"),
   refreshToken: localStorage.getItem("refreshToken"),
-  isAuthenticated: false,
-  isLoading: false,
+  isAuthenticated: !!localStorage.getItem("accessToken"), // Set to true if token exists
+  isLoading: true, // Start with loading true to check token validity
 };
 
 // Reducer
@@ -108,6 +108,7 @@ function authReducer(state: AuthState, action: AuthAction): AuthState {
         accessToken: action.payload.accessToken,
         refreshToken: action.payload.refreshToken,
         isAuthenticated: true,
+        isLoading: false, // Stop loading when tokens are set
       };
     default:
       return state;
@@ -123,10 +124,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Initialize authentication on app start
   useEffect(() => {
-    if (state.accessToken) {
-      // Try to fetch user profile to verify token validity
-      fetchUserProfile();
-    }
+    const initializeAuth = async () => {
+      const storedAccessToken = localStorage.getItem("accessToken");
+      const storedRefreshToken = localStorage.getItem("refreshToken");
+
+      if (storedAccessToken && storedRefreshToken) {
+        // Try to fetch user profile to verify token validity
+        try {
+          const response = await apiClient.get("/auth/profile/");
+
+          dispatch({
+            type: "AUTH_SUCCESS",
+            payload: {
+              user: response.data,
+              accessToken: storedAccessToken,
+              refreshToken: storedRefreshToken,
+            },
+          });
+        } catch (error) {
+          // Token might be invalid, try to refresh
+          console.log("Access token expired, attempting refresh...");
+          const refreshSuccess = await refreshAuth();
+          if (!refreshSuccess) {
+            // Refresh failed, clear tokens and show as logged out
+            dispatch({ type: "AUTH_ERROR" });
+          }
+        }
+      } else {
+        // No tokens found, user is not authenticated
+        dispatch({ type: "AUTH_ERROR" });
+      }
+    };
+
+    initializeAuth();
   }, []);
 
   // Update localStorage when tokens change
@@ -143,30 +173,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem("refreshToken");
     }
   }, [state.accessToken, state.refreshToken]);
-
-  const fetchUserProfile = async () => {
-    try {
-      dispatch({ type: "AUTH_START" });
-      const response = await apiClient.get("/auth/profile/");
-
-      if (state.accessToken && state.refreshToken) {
-        dispatch({
-          type: "AUTH_SUCCESS",
-          payload: {
-            user: response.data,
-            accessToken: state.accessToken,
-            refreshToken: state.refreshToken,
-          },
-        });
-      }
-    } catch (error) {
-      // Token might be invalid, try to refresh
-      const refreshSuccess = await refreshAuth();
-      if (!refreshSuccess) {
-        dispatch({ type: "AUTH_ERROR" });
-      }
-    }
-  };
 
   const login = async (email: string, password: string): Promise<boolean> => {
     try {
@@ -286,24 +292,56 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshAuth = async (): Promise<boolean> => {
     try {
-      if (!state.refreshToken) {
+      const currentRefreshToken =
+        state.refreshToken || localStorage.getItem("refreshToken");
+      if (!currentRefreshToken) {
+        console.log("No refresh token available");
         return false;
       }
 
+      console.log("Attempting to refresh access token...");
       const response = await apiClient.post("/auth/refresh/", {
-        refresh: state.refreshToken,
+        refresh: currentRefreshToken,
       });
 
-      dispatch({
-        type: "SET_TOKENS",
-        payload: {
-          accessToken: response.data.access,
-          refreshToken: state.refreshToken,
-        },
-      });
+      const newAccessToken = response.data.access;
 
-      return true;
+      // Update localStorage immediately
+      localStorage.setItem("accessToken", newAccessToken);
+
+      // Try to get user profile with new token
+      try {
+        const profileResponse = await apiClient.get("/auth/profile/", {
+          headers: { Authorization: `Bearer ${newAccessToken}` },
+        });
+
+        dispatch({
+          type: "AUTH_SUCCESS",
+          payload: {
+            user: profileResponse.data,
+            accessToken: newAccessToken,
+            refreshToken: currentRefreshToken,
+          },
+        });
+
+        console.log("Token refresh and profile fetch successful");
+        return true;
+      } catch (profileError) {
+        console.error(
+          "Failed to fetch profile after token refresh:",
+          profileError
+        );
+        dispatch({
+          type: "SET_TOKENS",
+          payload: {
+            accessToken: newAccessToken,
+            refreshToken: currentRefreshToken,
+          },
+        });
+        return true; // Token refresh succeeded even if profile fetch failed
+      }
     } catch (error) {
+      console.error("Token refresh failed:", error);
       dispatch({ type: "AUTH_ERROR" });
       return false;
     }

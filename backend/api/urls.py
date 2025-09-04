@@ -32,6 +32,7 @@ urlpatterns = [
     path('items/', views.ItemListView.as_view(), name='items-list'),
     path('customers/', views.CustomerListView.as_view(), name='customers-list'),
     path('historical-sales/', views.HistoricalSalesView.as_view(), name='historical-sales'),
+    path('historical-sales/<int:pk>/', views.HistoricalSalesDetailView.as_view(), name='historical-sales-detail'),
     
     # Dashboard/Analytics endpoints
     path('dashboard/stats/', views.dashboard_stats, name='dashboard-stats'),

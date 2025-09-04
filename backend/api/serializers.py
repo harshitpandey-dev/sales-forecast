@@ -77,15 +77,34 @@ class CustomerSerializer(serializers.ModelSerializer):
 
 
 class HistoricalSalesSerializer(serializers.ModelSerializer):
-    item_name = serializers.CharField(source='item.item_name', read_only=True)
-    customer_name = serializers.CharField(source='customer.customer_name', read_only=True)
+    item = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
 
     class Meta:
         model = HistoricalSales
         fields = [
-            'id', 'date', 'inv_no', 'item_name', 'customer_name', 
+            'id', 'date', 'inv_no', 'item', 'customer', 
             'qty', 'unit', 'rate', 'total_value', 'created_at'
         ]
+
+    def get_item(self, obj):
+        return {
+            'item_name': obj.item.item_name
+        }
+
+    def get_customer(self, obj):
+        return {
+            'customer_name': obj.customer.customer_name
+        }
+
+    def update(self, instance, validated_data):
+        # Calculate total_value when updating
+        if 'qty' in validated_data or 'rate' in validated_data:
+            qty = validated_data.get('qty', instance.qty)
+            rate = validated_data.get('rate', instance.rate)
+            validated_data['total_value'] = qty * rate
+        
+        return super().update(instance, validated_data)
 
 
 class HistoricalSalesCreateSerializer(serializers.Serializer):

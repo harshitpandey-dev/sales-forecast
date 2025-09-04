@@ -132,10 +132,8 @@ apiClient.interceptors.response.use(
         processQueue(refreshError, null);
         clearTokens();
 
-        // Optionally redirect to login or dispatch logout action
-        if (typeof window !== "undefined") {
-          window.location.href = "/login";
-        }
+        // Don't redirect here, let the AuthContext handle it
+        console.error("Token refresh failed in interceptor:", refreshError);
 
         return Promise.reject(refreshError);
       } finally {
