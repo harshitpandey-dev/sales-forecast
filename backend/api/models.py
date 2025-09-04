@@ -1,0 +1,150 @@
+from django.db import models
+from django.contrib.auth.models import AbstractUser
+
+
+class Company(models.Model):
+    """Company model for multi-tenancy"""
+    name = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'companies'
+        verbose_name_plural = 'companies'
+
+    def __str__(self):
+        return self.name
+
+
+class User(AbstractUser):
+    """Extended user model with company association"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='users')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'users'
+
+    def __str__(self):
+        return f"{self.username} - {self.company.name}"
+
+
+class Item(models.Model):
+    """Item model for products"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='items')
+    item_name = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'items'
+        unique_together = ['company', 'item_name']
+
+    def __str__(self):
+        return f"{self.item_name} - {self.company.name}"
+
+
+class Customer(models.Model):
+    """Customer model"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='customers')
+    customer_name = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'customers'
+        unique_together = ['company', 'customer_name']
+
+    def __str__(self):
+        return f"{self.customer_name} - {self.company.name}"
+
+
+class HistoricalSales(models.Model):
+    """Historical sales data model"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='historical_sales')
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='historical_sales')
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='historical_sales')
+    date = models.DateField()
+    inv_no = models.CharField(max_length=100, blank=True, null=True)
+    qty = models.DecimalField(max_digits=15, decimal_places=3)
+    unit = models.CharField(max_length=50, default='pcs')
+    rate = models.DecimalField(max_digits=15, decimal_places=2)
+    total_value = models.DecimalField(max_digits=15, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'historical_sales'
+        indexes = [
+            models.Index(fields=['company', 'date']),
+            models.Index(fields=['item', 'date']),
+            models.Index(fields=['customer', 'date']),
+        ]
+
+    def __str__(self):
+        return f"{self.item.item_name} - {self.customer.customer_name} - {self.date}"
+
+
+class ForecastResult(models.Model):
+    """Forecast results model"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='forecast_results')
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='forecast_results')
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='forecast_results')
+    forecast_month = models.DateField()
+    predicted_quantity = models.DecimalField(max_digits=15, decimal_places=3)
+    predicted_value = models.DecimalField(max_digits=15, decimal_places=2)
+    is_edited_by_user = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'forecast_results'
+        unique_together = ['company', 'item', 'customer', 'forecast_month']
+        indexes = [
+            models.Index(fields=['company', 'forecast_month']),
+            models.Index(fields=['item', 'forecast_month']),
+            models.Index(fields=['customer', 'forecast_month']),
+        ]
+
+    def __str__(self):
+        return f"{self.item.item_name} - {self.customer.customer_name} - {self.forecast_month}"
+
+
+class UploadAuditLog(models.Model):
+    """Audit log for file uploads"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='upload_logs')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='upload_logs')
+    filename = models.CharField(max_length=255)
+    file_path = models.CharField(max_length=500, blank=True, null=True)  # Store file path for future download
+    total_rows = models.IntegerField()
+    accepted_rows = models.IntegerField()
+    rejected_rows = models.IntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        db_table = 'upload_audit_logs'
+        indexes = [
+            models.Index(fields=['company', 'created_at']),
+            models.Index(fields=['user', 'created_at']),
+        ]
+
+    def __str__(self):
+        return f"{self.filename} - {self.user.username} - {self.created_at}"
+
+
+class UploadErrorLog(models.Model):
+    """Error log for upload processing"""
+    upload_log = models.ForeignKey(UploadAuditLog, on_delete=models.CASCADE, related_name='error_logs')
+    row_number = models.IntegerField()
+    error_reason = models.TextField()
+    row_data = models.JSONField(blank=True, null=True)  # Store the problematic row data
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        db_table = 'upload_error_logs'
+        indexes = [
+            models.Index(fields=['upload_log', 'created_at']),
+        ]
+
+    def __str__(self):
+        return f"Row {self.row_number}: {self.error_reason[:50]}..."

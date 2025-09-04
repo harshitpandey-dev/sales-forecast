@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Offline - PFPL Ticketing</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          sans-serif;
+        background-color: #f9fafb;
+        color: #374151;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+      }
+
+      .container {
+        text-align: center;
+        max-width: 400px;
+        width: 100%;
+      }
+
+      .icon {
+        width: 80px;
+        height: 80px;
+        background-color: #e5e7eb;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 2rem;
+      }
+
+      .wifi-off {
+        width: 40px;
+        height: 40px;
+        fill: #9ca3af;
+      }
+
+      h1 {
+        font-size: 1.5rem;
+        font-weight: 700;
+        margin-bottom: 0.5rem;
+        color: #111827;
+      }
+
+      p {
+        color: #6b7280;
+        margin-bottom: 2rem;
+        line-height: 1.5;
+      }
+
+      .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        background-color: #2563eb;
+        color: white;
+        padding: 0.75rem 1.5rem;
+        border: none;
+        border-radius: 0.5rem;
+        font-weight: 500;
+        cursor: pointer;
+        text-decoration: none;
+        transition: background-color 0.2s;
+        font-size: 0.9rem;
+      }
+
+      .button:hover {
+        background-color: #1d4ed8;
+      }
+
+      .refresh-icon {
+        width: 16px;
+        height: 16px;
+        fill: currentColor;
+      }
+
+      .logo {
+        margin-top: 3rem;
+        opacity: 0.5;
+      }
+
+      .logo img {
+        height: 32px;
+      }
+
+      .features {
+        margin-top: 1.5rem;
+        text-align: left;
+      }
+
+      .features p {
+        margin-bottom: 0.5rem;
+        font-size: 0.875rem;
+      }
+
+      .features ul {
+        list-style: none;
+      }
+
+      .features li {
+        padding: 0.25rem 0;
+        font-size: 0.875rem;
+        color: #6b7280;
+      }
+
+      .features li::before {
+        content: "• ";
+        color: #9ca3af;
+        margin-right: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="icon">
+        <svg class="wifi-off" viewBox="0 0 24 24">
+          <path
+            d="m2 2 20 20m-6-16a8 8 0 0 1 10.24 7.48M7.5 8.5a8 8 0 0 1 2.09-.75M2.76 8.52a12 12 0 0 1 2.36-1.28M5.12 12.48a8 8 0 0 1 1.36-.68M8.5 16.5a4 4 0 0 1 2.5-.87M12 20h.01"
+          />
+        </svg>
+      </div>
+
+      <h1>You're offline</h1>
+      <p>
+        It looks like you've lost your internet connection. Please check your
+        network and try again.
+      </p>
+
+      <button class="button" onclick="window.location.reload()">
+        <svg class="refresh-icon" viewBox="0 0 24 24">
+          <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+          <path d="M21 3v5h-5" />
+          <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+          <path d="M3 21v-5h5" />
+        </svg>
+        Try Again
+      </button>
+
+      <div class="features">
+        <p>Once you're back online, you'll be able to:</p>
+        <ul>
+          <li>View and create tickets</li>
+          <li>Access your dashboard</li>
+          <li>Manage departments and users</li>
+        </ul>
+      </div>
+
+      <div class="logo">
+        <p style="font-size: 0.75rem; color: #9ca3af">PFPL Ticketing System</p>
+      </div>
+    </div>
+  </body>
+</html>

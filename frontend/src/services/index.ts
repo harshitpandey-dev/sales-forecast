@@ -1,0 +1,40 @@
+// Service exports for centralized import
+export { default as authService } from "./auth.service";
+export { default as uploadService } from "./upload.service";
+export { default as forecastService } from "./forecast.service";
+export { default as dataHistoryService } from "./dataHistory.service";
+
+// Export types for convenience
+export type {
+  User,
+  LoginRequest,
+  LoginResponse,
+  RegisterRequest,
+  RegisterResponse,
+} from "./auth.service";
+
+export type {
+  SalesRecord,
+  UploadResult,
+  UploadHistory as UploadHistoryRecord,
+  UploadError,
+  UploadSummariesResponse,
+  UploadErrorsResponse,
+} from "./upload.service";
+
+export type {
+  ForecastData,
+  ForecastRequest,
+  ForecastResponse,
+  ForecastJob,
+  ForecastFilters,
+  ForecastMetrics,
+} from "./forecast.service";
+
+export type {
+  UploadHistory,
+  DataRecord,
+  HistoryFilters,
+  DataRecordFilters,
+  HistoryStats,
+} from "./dataHistory.service";

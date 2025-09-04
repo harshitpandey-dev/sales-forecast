@@ -1,0 +1,433 @@
+from rest_framework import generics, status, permissions
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.tokens import RefreshToken
+from django.contrib.auth import authenticate
+from django.db.models import Q, Sum, Count
+from django.http import HttpResponse
+from django.utils import timezone
+from datetime import datetime, timedelta
+import logging
+
+from .models import (
+    Company, User, Item, Customer, HistoricalSales, ForecastResult,
+    UploadAuditLog, UploadErrorLog
+)
+from .serializers import (
+    UserRegistrationSerializer, UserLoginSerializer, UserSerializer,
+    ItemSerializer, CustomerSerializer, HistoricalSalesSerializer,
+    HistoricalSalesCreateSerializer, ForecastResultSerializer,
+    ForecastGenerationSerializer
+)
+from .services.forecasting_service import ForecastingService
+from .services.excel_service import ExcelService
+from .services.excel_service import ExcelService
+
+logger = logging.getLogger(__name__)
+
+
+# Authentication Views
+class UserRegistrationView(generics.CreateAPIView):
+    """User registration endpoint"""
+    queryset = User.objects.all()
+    serializer_class = UserRegistrationSerializer
+    permission_classes = [permissions.AllowAny]
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.save()
+            
+            # Generate JWT tokens
+            refresh = RefreshToken.for_user(user)
+            
+            return Response({
+                'message': 'User registered successfully',
+                'user': UserSerializer(user).data,
+                'tokens': {
+                    'refresh': str(refresh),
+                    'access': str(refresh.access_token),
+                }
+            }, status=status.HTTP_201_CREATED)
+        
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class UserLoginView(APIView):
+    """User login endpoint"""
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        serializer = UserLoginSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.validated_data['user']
+            
+            # Generate JWT tokens
+            refresh = RefreshToken.for_user(user)
+            
+            return Response({
+                'message': 'Login successful',
+                'user': UserSerializer(user).data,
+                'tokens': {
+                    'refresh': str(refresh),
+                    'access': str(refresh.access_token),
+                }
+            }, status=status.HTTP_200_OK)
+        
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class UserProfileView(generics.RetrieveAPIView):
+    """Get current user profile"""
+    serializer_class = UserSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_object(self):
+        return self.request.user
+
+
+# Data Management Views
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def download_template(request):
+    """Generate and serve downloadable Excel template"""
+    try:
+        return ExcelService.generate_template()
+    except Exception as e:
+        logger.error(f"Error generating template: {e}")
+        return Response({
+            'error': 'Failed to generate template'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class FileUploadView(APIView):
+    """Handle Excel file upload and data processing with comprehensive validation"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        if 'file' not in request.FILES:
+            return Response({
+                'error': 'No file provided'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        file = request.FILES['file']
+        
+        # Validate file type
+        if not file.name.endswith(('.xlsx', '.xls')):
+            return Response({
+                'error': 'Invalid file type. Please upload an Excel file (.xlsx or .xls)'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            # Parse the uploaded file using enhanced Excel service
+            parse_result = ExcelService.parse_uploaded_file(file, request.user)
+            
+            if not parse_result['success']:
+                return Response(parse_result, status=status.HTTP_400_BAD_REQUEST)
+
+            # Return comprehensive summary
+            return Response(parse_result, status=status.HTTP_201_CREATED)
+
+        except Exception as e:
+            logger.error(f"Error processing file upload: {e}")
+            return Response({
+                'error': 'Failed to process uploaded file',
+                'detail': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+# Forecasting Views
+class GenerateForecastView(APIView):
+    """Generate forecasts for the user's company"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = ForecastGenerationSerializer(data=request.data)
+        
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            # Initialize forecasting service
+            forecasting_service = ForecastingService(request.user.company)
+            
+            # Generate forecasts
+            months_to_forecast = serializer.validated_data.get('months_to_forecast', 3)
+            result = forecasting_service.generate_forecasts(months_to_forecast)
+            
+            if result['success']:
+                return Response(result, status=status.HTTP_200_OK)
+            else:
+                return Response(result, status=status.HTTP_400_BAD_REQUEST)
+
+        except Exception as e:
+            logger.error(f"Error generating forecasts: {e}")
+            return Response({
+                'error': 'Failed to generate forecasts',
+                'detail': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ForecastResultsView(generics.ListAPIView):
+    """Get forecast results for the user's company"""
+    serializer_class = ForecastResultSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        queryset = ForecastResult.objects.filter(
+            company=self.request.user.company
+        ).select_related('item', 'customer').order_by('forecast_month', 'item__item_name')
+        
+        # Apply filters
+        item_name = self.request.query_params.get('item', None)
+        customer_name = self.request.query_params.get('customer', None)
+        month = self.request.query_params.get('month', None)
+        
+        if item_name:
+            queryset = queryset.filter(item__item_name__icontains=item_name)
+        
+        if customer_name:
+            queryset = queryset.filter(customer__customer_name__icontains=customer_name)
+        
+        if month:
+            try:
+                month_date = datetime.strptime(month, '%Y-%m').date()
+                queryset = queryset.filter(forecast_month__year=month_date.year, forecast_month__month=month_date.month)
+            except ValueError:
+                pass  # Ignore invalid date format
+        
+        return queryset
+
+
+class ForecastResultUpdateView(generics.RetrieveUpdateAPIView):
+    """Update specific forecast result"""
+    serializer_class = ForecastResultSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return ForecastResult.objects.filter(company=self.request.user.company)
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        
+        # Only allow updating predicted_quantity and predicted_value
+        allowed_fields = ['predicted_quantity', 'predicted_value']
+        update_data = {k: v for k, v in request.data.items() if k in allowed_fields}
+        
+        serializer = self.get_serializer(instance, data=update_data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        
+        return Response(serializer.data)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def download_forecasts(request):
+    """Download current forecasts as CSV"""
+    try:
+        forecasts = ForecastResult.objects.filter(
+            company=request.user.company
+        ).select_related('item', 'customer').order_by('forecast_month', 'item__item_name')
+        
+        return ExcelService.export_forecasts_to_csv(forecasts)
+        
+    except Exception as e:
+        logger.error(f"Error exporting forecasts: {e}")
+        return Response({
+            'error': 'Failed to export forecasts'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+# Master Data Views
+class ItemListView(generics.ListAPIView):
+    """Get list of items for the user's company"""
+    serializer_class = ItemSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return Item.objects.filter(company=self.request.user.company).order_by('item_name')
+
+
+class CustomerListView(generics.ListAPIView):
+    """Get list of customers for the user's company"""
+    serializer_class = CustomerSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return Customer.objects.filter(company=self.request.user.company).order_by('customer_name')
+
+
+class HistoricalSalesView(generics.ListAPIView):
+    """Get historical sales data for the user's company"""
+    serializer_class = HistoricalSalesSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        queryset = HistoricalSales.objects.filter(
+            company=self.request.user.company
+        ).select_related('item', 'customer').order_by('-date')
+        
+        # Apply filters
+        item_name = self.request.query_params.get('item', None)
+        customer_name = self.request.query_params.get('customer', None)
+        start_date = self.request.query_params.get('start_date', None)
+        end_date = self.request.query_params.get('end_date', None)
+        
+        if item_name:
+            queryset = queryset.filter(item__item_name__icontains=item_name)
+        
+        if customer_name:
+            queryset = queryset.filter(customer__customer_name__icontains=customer_name)
+        
+        if start_date:
+            try:
+                start = datetime.strptime(start_date, '%Y-%m-%d').date()
+                queryset = queryset.filter(date__gte=start)
+            except ValueError:
+                pass
+        
+        if end_date:
+            try:
+                end = datetime.strptime(end_date, '%Y-%m-%d').date()
+                queryset = queryset.filter(date__lte=end)
+            except ValueError:
+                pass
+        
+        return queryset
+
+
+# Dashboard/Analytics Views
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def dashboard_stats(request):
+    """Get dashboard statistics"""
+    try:
+        company = request.user.company
+        
+        # Calculate basic statistics
+        total_sales = HistoricalSales.objects.filter(company=company).aggregate(
+            total=Sum('total_value')
+        )['total'] or 0
+        
+        total_items = Item.objects.filter(company=company).count()
+        total_customers = Customer.objects.filter(company=company).count()
+        total_orders = HistoricalSales.objects.filter(company=company).values('inv_no').distinct().count()
+        
+        # Recent activity (last 30 days)
+        thirty_days_ago = timezone.now().date() - timedelta(days=30)
+        recent_sales = HistoricalSales.objects.filter(
+            company=company,
+            date__gte=thirty_days_ago
+        ).count()
+        
+        # Forecast statistics
+        total_forecasts = ForecastResult.objects.filter(company=company).count()
+        user_edited_forecasts = ForecastResult.objects.filter(
+            company=company,
+            is_edited_by_user=True
+        ).count()
+        
+        return Response({
+            'total_sales': float(total_sales),
+            'total_items': total_items,
+            'total_customers': total_customers,
+            'total_orders': total_orders,
+            'recent_sales': recent_sales,
+            'total_forecasts': total_forecasts,
+            'user_edited_forecasts': user_edited_forecasts
+        })
+        
+    except Exception as e:
+        logger.error(f"Error getting dashboard stats: {e}")
+        return Response({
+            'error': 'Failed to get dashboard statistics'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+# Enhanced Excel Service Views
+class ExcelTemplateDownloadView(APIView):
+    """Download protected Excel template for data upload"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        try:
+            template_response = ExcelService.generate_template()
+            return template_response
+            
+        except Exception as e:
+            logger.error(f"Error generating template: {e}")
+            return Response({
+                'error': 'Failed to generate template',
+                'detail': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class UploadSummaryView(APIView):
+    """View upload summaries and audit logs"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        # Get user's company upload summaries
+        summaries = UploadAuditLog.objects.filter(
+            company=request.user.company
+        ).order_by('-created_at')[:50]  # Last 50 uploads
+        
+        summary_data = []
+        for summary in summaries:
+            summary_data.append({
+                'id': summary.id,
+                'filename': summary.filename,
+                'created_at': summary.created_at,
+                'user': summary.user.username,
+                'total_rows': summary.total_rows,
+                'accepted_rows': summary.accepted_rows,
+                'rejected_rows': summary.rejected_rows
+            })
+        
+        return Response({
+            'summaries': summary_data
+        })
+
+
+class UploadErrorsView(APIView):
+    """View detailed upload errors for a specific upload"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, upload_id):
+        try:
+            # Get the upload audit log
+            upload_log = UploadAuditLog.objects.get(
+                id=upload_id,
+                company=request.user.company
+            )
+            
+            # Get associated errors
+            errors = UploadErrorLog.objects.filter(
+                upload_log=upload_log
+            ).order_by('row_number')
+            
+            error_data = []
+            for error in errors:
+                error_data.append({
+                    'row_number': error.row_number,
+                    'error_reason': error.error_reason,
+                    'row_data': error.row_data
+                })
+            
+            return Response({
+                'upload_info': {
+                    'filename': upload_log.filename,
+                    'created_at': upload_log.created_at,
+                    'total_rows': upload_log.total_rows,
+                    'rejected_rows': upload_log.rejected_rows
+                },
+                'errors': error_data
+            })
+            
+        except UploadAuditLog.DoesNotExist:
+            return Response({
+                'error': 'Upload not found'
+            }, status=status.HTTP_404_NOT_FOUND)

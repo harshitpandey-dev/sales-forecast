@@ -1,0 +1,40 @@
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from rest_framework_simplejwt.views import TokenRefreshView
+
+from . import views
+
+# Create router for ViewSets (if needed in future)
+router = DefaultRouter()
+
+urlpatterns = [
+    # Authentication endpoints
+    path('auth/register/', views.UserRegistrationView.as_view(), name='user-register'),
+    path('auth/login/', views.UserLoginView.as_view(), name='user-login'),
+    path('auth/refresh/', TokenRefreshView.as_view(), name='token-refresh'),
+    path('auth/profile/', views.UserProfileView.as_view(), name='user-profile'),
+    
+    # Data management endpoints (Enhanced)
+    path('template/', views.download_template, name='download-template'),
+    path('template/excel/', views.ExcelTemplateDownloadView.as_view(), name='excel-template-download'),
+    path('upload/', views.FileUploadView.as_view(), name='file-upload'),
+    path('upload/summaries/', views.UploadSummaryView.as_view(), name='upload-summaries'),
+    path('upload/errors/<int:upload_id>/', views.UploadErrorsView.as_view(), name='upload-errors'),
+    
+    # Forecasting endpoints
+    path('forecast/generate/', views.GenerateForecastView.as_view(), name='generate-forecast'),
+    path('forecast/results/', views.ForecastResultsView.as_view(), name='forecast-results'),
+    path('forecast/results/<int:pk>/', views.ForecastResultUpdateView.as_view(), name='forecast-result-detail'),
+    path('forecast/download/', views.download_forecasts, name='download-forecasts'),
+    
+    # Master data endpoints
+    path('items/', views.ItemListView.as_view(), name='items-list'),
+    path('customers/', views.CustomerListView.as_view(), name='customers-list'),
+    path('historical-sales/', views.HistoricalSalesView.as_view(), name='historical-sales'),
+    
+    # Dashboard/Analytics endpoints
+    path('dashboard/stats/', views.dashboard_stats, name='dashboard-stats'),
+    
+    # Include router URLs (for future ViewSets)
+    path('', include(router.urls)),
+]

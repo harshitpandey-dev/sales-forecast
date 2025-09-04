@@ -1,0 +1,159 @@
+from rest_framework import serializers
+from django.contrib.auth import authenticate
+from .models import Company, User, Item, Customer, HistoricalSales, ForecastResult
+
+
+class CompanySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Company
+        fields = ['id', 'name', 'created_at']
+
+
+class UserRegistrationSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, min_length=6)
+    company_name = serializers.CharField(write_only=True, max_length=255)
+
+    class Meta:
+        model = User
+        fields = ['username', 'email', 'password', 'first_name', 'last_name', 'company_name']
+
+    def create(self, validated_data):
+        company_name = validated_data.pop('company_name')
+        
+        # Create or get company
+        company, created = Company.objects.get_or_create(name=company_name)
+        
+        # Create user
+        user = User.objects.create_user(
+            username=validated_data['username'],
+            email=validated_data['email'],
+            password=validated_data['password'],
+            first_name=validated_data.get('first_name', ''),
+            last_name=validated_data.get('last_name', ''),
+            company=company
+        )
+        
+        return user
+
+
+class UserLoginSerializer(serializers.Serializer):
+    username = serializers.CharField()
+    password = serializers.CharField()
+
+    def validate(self, data):
+        username = data.get('username')
+        password = data.get('password')
+
+        if username and password:
+            user = authenticate(username=username, password=password)
+            if not user:
+                raise serializers.ValidationError('Invalid credentials')
+            if not user.is_active:
+                raise serializers.ValidationError('User account is disabled')
+            data['user'] = user
+            return data
+        else:
+            raise serializers.ValidationError('Must include username and password')
+
+
+class UserSerializer(serializers.ModelSerializer):
+    company = CompanySerializer(read_only=True)
+
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'email', 'first_name', 'last_name', 'company']
+
+
+class ItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Item
+        fields = ['id', 'item_name', 'created_at']
+
+
+class CustomerSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Customer
+        fields = ['id', 'customer_name', 'created_at']
+
+
+class HistoricalSalesSerializer(serializers.ModelSerializer):
+    item_name = serializers.CharField(source='item.item_name', read_only=True)
+    customer_name = serializers.CharField(source='customer.customer_name', read_only=True)
+
+    class Meta:
+        model = HistoricalSales
+        fields = [
+            'id', 'date', 'inv_no', 'item_name', 'customer_name', 
+            'qty', 'unit', 'rate', 'total_value', 'created_at'
+        ]
+
+
+class HistoricalSalesCreateSerializer(serializers.Serializer):
+    """Serializer for bulk creating historical sales data from Excel upload"""
+    sales_data = serializers.ListField(
+        child=serializers.DictField(),
+        write_only=True
+    )
+
+    def create(self, validated_data):
+        sales_data = validated_data['sales_data']
+        company = self.context['request'].user.company
+        created_records = []
+
+        for record in sales_data:
+            # Get or create item
+            item, _ = Item.objects.get_or_create(
+                company=company,
+                item_name=record['item'],
+                defaults={'item_name': record['item']}
+            )
+
+            # Get or create customer
+            customer, _ = Customer.objects.get_or_create(
+                company=company,
+                customer_name=record['customer_name'],
+                defaults={'customer_name': record['customer_name']}
+            )
+
+            # Create historical sales record
+            historical_sale = HistoricalSales.objects.create(
+                company=company,
+                item=item,
+                customer=customer,
+                date=record['date'],
+                inv_no=record.get('inv_no', ''),
+                qty=record['qty'],
+                unit=record.get('unit', 'pcs'),
+                rate=record['rate'],
+                total_value=record['total_value']
+            )
+            created_records.append(historical_sale)
+
+        return created_records
+
+
+class ForecastResultSerializer(serializers.ModelSerializer):
+    item_name = serializers.CharField(source='item.item_name', read_only=True)
+    customer_name = serializers.CharField(source='customer.customer_name', read_only=True)
+
+    class Meta:
+        model = ForecastResult
+        fields = [
+            'id', 'item_name', 'customer_name', 'forecast_month',
+            'predicted_quantity', 'predicted_value', 'is_edited_by_user',
+            'created_at', 'updated_at'
+        ]
+
+    def update(self, instance, validated_data):
+        # Mark as edited by user when updated
+        validated_data['is_edited_by_user'] = True
+        return super().update(instance, validated_data)
+
+
+class ForecastGenerationSerializer(serializers.Serializer):
+    """Serializer for forecast generation request"""
+    months_to_forecast = serializers.IntegerField(default=3, min_value=1, max_value=12)
+
+    def validate(self, data):
+        # Add any validation logic here
+        return data
