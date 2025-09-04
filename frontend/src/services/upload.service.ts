@@ -80,7 +80,8 @@ class UploadService {
         onUploadProgress
       );
 
-      return response.data || (response as any);
+      // The response should be the direct data from the backend
+      return response as any as UploadResult;
     } catch (error: any) {
       console.error("Error uploading file:", error);
 
@@ -133,7 +134,7 @@ class UploadService {
   async downloadErrorReport(uploadId: number): Promise<void> {
     try {
       await apiUtils.downloadFile(
-        `/upload/errors/${uploadId}/`,
+        `/upload/errors/${uploadId}/download/`,
         `error_report_${uploadId}.xlsx`
       );
     } catch (error: any) {

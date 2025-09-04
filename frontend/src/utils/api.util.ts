@@ -64,6 +64,7 @@ apiClient.interceptors.request.use(
   (config) => {
     const token = getAccessToken();
     if (token) {
+      config.headers = config.headers || {};
       config.headers.Authorization = `Bearer ${token}`;
     }
     return config;
@@ -212,12 +213,22 @@ export const apiUtils = {
       });
     }
 
-    const response: AxiosResponse<T> = await apiClient.post(url, formData, {
-      headers: {
-        "Content-Type": "multipart/form-data",
-      },
-      onUploadProgress,
-    });
+    // Get token manually for this request
+    const token = getAccessToken();
+    const headers: any = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const response: AxiosResponse<T> = await axios.post(
+      `${API_BASE_URL}${url}`,
+      formData,
+      {
+        headers,
+        onUploadProgress,
+        timeout: 120000, // Increased to 2 minutes
+      }
+    );
 
     return response.data as ApiResponse<T>;
   },

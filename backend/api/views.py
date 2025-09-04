@@ -106,31 +106,40 @@ class FileUploadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        logger.info(f"Upload request received. Files: {list(request.FILES.keys())}")
+        
         if 'file' not in request.FILES:
+            logger.warning("No file provided in upload request")
             return Response({
                 'error': 'No file provided'
             }, status=status.HTTP_400_BAD_REQUEST)
 
         file = request.FILES['file']
+        logger.info(f"File received: {file.name}, size: {file.size}, content_type: {file.content_type}")
         
         # Validate file type
         if not file.name.endswith(('.xlsx', '.xls')):
+            logger.warning(f"Invalid file type: {file.name}")
             return Response({
                 'error': 'Invalid file type. Please upload an Excel file (.xlsx or .xls)'
             }, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             # Parse the uploaded file using enhanced Excel service
+            logger.info("Starting file parsing with ExcelService")
             parse_result = ExcelService.parse_uploaded_file(file, request.user)
+            logger.info(f"Parse result: {parse_result.get('success', False)}")
             
             if not parse_result['success']:
+                logger.warning(f"Parse failed: {parse_result.get('error', 'Unknown error')}")
                 return Response(parse_result, status=status.HTTP_400_BAD_REQUEST)
 
             # Return comprehensive summary
+            logger.info("File parsed successfully")
             return Response(parse_result, status=status.HTTP_201_CREATED)
 
         except Exception as e:
-            logger.error(f"Error processing file upload: {e}")
+            logger.error(f"Error processing file upload: {e}", exc_info=True)
             return Response({
                 'error': 'Failed to process uploaded file',
                 'detail': str(e)
@@ -431,3 +440,17 @@ class UploadErrorsView(APIView):
             return Response({
                 'error': 'Upload not found'
             }, status=status.HTTP_404_NOT_FOUND)
+
+
+class UploadErrorDownloadView(APIView):
+    """Download error report as Excel file"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, upload_id):
+        try:
+            return ExcelService.download_error_report(upload_id, request.user)
+        except Exception as e:
+            logger.error(f"Error downloading error report: {e}")
+            return Response({
+                'error': 'Failed to generate error report'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

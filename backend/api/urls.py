@@ -20,6 +20,7 @@ urlpatterns = [
     path('upload/', views.FileUploadView.as_view(), name='file-upload'),
     path('upload/summaries/', views.UploadSummaryView.as_view(), name='upload-summaries'),
     path('upload/errors/<int:upload_id>/', views.UploadErrorsView.as_view(), name='upload-errors'),
+    path('upload/errors/<int:upload_id>/download/', views.UploadErrorDownloadView.as_view(), name='upload-errors-download'),
     
     # Forecasting endpoints
     path('forecast/generate/', views.GenerateForecastView.as_view(), name='generate-forecast'),

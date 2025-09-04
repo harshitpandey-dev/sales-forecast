@@ -27,7 +27,7 @@ class ExcelService:
     """Enhanced service for handling Excel file operations with comprehensive validation"""
     
     MAX_ROWS = 10000
-    CHUNK_SIZE = 1000
+    CHUNK_SIZE = 2000  # Increased for better performance
     TEMPLATE_VERSION = "v1.0"
     ERROR_LOG_RETENTION_DAYS = 7
     
@@ -369,11 +369,49 @@ class ExcelService:
             # Reset file pointer
             file.seek(0)
             
-            # Read Excel file
-            df = pd.read_excel(file, sheet_name='Sales Data')
+            # Read Excel file with optimizations
+            logger.info(f"Starting Excel file processing: {file.name}")
+            start_time = timezone.now()
             
-            # Check row limit
+            df = pd.read_excel(
+                file, 
+                sheet_name='Sales Data',
+                engine='openpyxl',
+                na_values=['', ' ', 'N/A', 'NULL', 'null', '#N/A'],
+                keep_default_na=True
+            )
+            
+            logger.info(f"File read completed in {(timezone.now() - start_time).total_seconds():.2f}s. Rows: {len(df)}")
+            
+            # Filter out completely empty rows (where all essential fields are empty/NaN)
+            # Essential fields: date, customer, item, quantity (these should have data for a valid row)
+            essential_fields = ['date', 'customer', 'item', 'quantity']
+            
+            # More robust empty row detection
+            def is_row_empty(row):
+                """Check if a row is essentially empty"""
+                for field in essential_fields:
+                    value = row[field]
+                    # Check for non-null values
+                    if not pd.isna(value):
+                        # Convert to string and strip whitespace
+                        str_value = str(value).strip()
+                        # Check if it's not empty and not just common "empty" values
+                        if str_value and str_value.lower() not in ['', 'nan', 'null', 'none', '#n/a']:
+                            return False
+                return True
+            
+            # Apply the filter
+            original_row_count = len(df)
+            empty_mask = df.apply(is_row_empty, axis=1)
+            df = df[~empty_mask].reset_index(drop=True)
+            filtered_out_count = original_row_count - len(df)
+            
+            logger.info(f"Filtered out {filtered_out_count} empty rows. Processing {len(df)} rows with actual data.")
+            
+            # Check row limit on non-empty rows
             if len(df) > ExcelService.MAX_ROWS:
+                logger.warning(f"File exceeds row limit: {len(df)} > {ExcelService.MAX_ROWS}")
                 return {
                     'success': False,
                     'error': f'File exceeds maximum row limit of {ExcelService.MAX_ROWS}. Found {len(df)} rows.',
@@ -409,10 +447,16 @@ class ExcelService:
             # Process data in chunks
             valid_rows = []
             error_count = 0
+            total_chunks = (len(df) + ExcelService.CHUNK_SIZE - 1) // ExcelService.CHUNK_SIZE
             
-            for chunk_start in range(0, len(df), ExcelService.CHUNK_SIZE):
+            logger.info(f"Processing {len(df)} rows in {total_chunks} chunks of {ExcelService.CHUNK_SIZE}")
+            chunk_processing_start = timezone.now()
+            
+            for chunk_index, chunk_start in enumerate(range(0, len(df), ExcelService.CHUNK_SIZE)):
                 chunk_end = min(chunk_start + ExcelService.CHUNK_SIZE, len(df))
                 chunk_df = df.iloc[chunk_start:chunk_end]
+                
+                logger.info(f"Processing chunk {chunk_index + 1}/{total_chunks} (rows {chunk_start + 1}-{chunk_end})")
                 
                 chunk_result = ExcelService._process_chunk(
                     chunk_df, chunk_start, user.company, audit_log
@@ -421,10 +465,17 @@ class ExcelService:
                 valid_rows.extend(chunk_result['valid_rows'])
                 error_count += chunk_result['error_count']
             
+            logger.info(f"Chunk processing completed in {(timezone.now() - chunk_processing_start).total_seconds():.2f}s")
+            
             # Perform business validation on all valid rows
+            business_validation_start = timezone.now()
+            logger.info(f"Starting business validation for {len(valid_rows)} valid rows")
+            
             business_validation_result = ExcelService._validate_business_rules(valid_rows, user.company, audit_log)
             valid_rows = business_validation_result['valid_rows']
             error_count += business_validation_result['error_count']
+            
+            logger.info(f"Business validation completed in {(timezone.now() - business_validation_start).total_seconds():.2f}s")
             
             # Update audit log
             audit_log.accepted_rows = len(valid_rows)
@@ -494,7 +545,7 @@ class ExcelService:
                             upload_log=audit_log,
                             row_number=actual_row_num,
                             error_reason=error,
-                            row_data=row.to_dict()
+                            row_data=ExcelService._clean_row_data_for_json(row.to_dict())
                         )
                     error_count += 1
                     
@@ -527,6 +578,16 @@ class ExcelService:
         """
         errors = []
         data = {}
+        
+        # First check if this is an empty row that somehow got through filtering
+        essential_fields = ['date', 'customer', 'item', 'quantity']
+        if all(pd.isna(row[field]) or str(row[field]).strip() == '' for field in essential_fields):
+            # This is an empty row - should not have been processed
+            return {
+                'valid': False,
+                'errors': ['Empty row - all essential fields are blank'],
+                'data': {}
+            }
         
         # 1. Date validation
         try:
@@ -832,17 +893,28 @@ class ExcelService:
             error_data = []
             for error_log in error_logs:
                 row_data = error_log.row_data or {}
+                
+                # Clean row data to handle NaT and other non-serializable values
+                cleaned_row_data = {}
+                for key, value in row_data.items():
+                    if pd.isna(value):
+                        cleaned_row_data[key] = ''
+                    elif hasattr(value, 'isoformat'):
+                        cleaned_row_data[key] = value.isoformat()
+                    else:
+                        cleaned_row_data[key] = str(value) if value is not None else ''
+                
                 error_data.append({
                     'Row Number': error_log.row_number,
                     'Error Reason': error_log.error_reason,
-                    'Date': row_data.get('date', ''),
-                    'Invoice Number': row_data.get('invoice_number', ''),
-                    'Customer': row_data.get('customer', ''),
-                    'Item': row_data.get('item', ''),
-                    'Quantity': row_data.get('quantity', ''),
-                    'Unit': row_data.get('unit', ''),
-                    'Rate': row_data.get('rate', ''),
-                    'Total Value': row_data.get('total_value', '')
+                    'Date': cleaned_row_data.get('date', ''),
+                    'Invoice Number': cleaned_row_data.get('invoice_number', ''),
+                    'Customer': cleaned_row_data.get('customer', ''),
+                    'Item': cleaned_row_data.get('item', ''),
+                    'Quantity': cleaned_row_data.get('quantity', ''),
+                    'Unit': cleaned_row_data.get('unit', ''),
+                    'Rate': cleaned_row_data.get('rate', ''),
+                    'Total Value': cleaned_row_data.get('total_value', '')
                 })
             
             # Create Excel response
@@ -1113,3 +1185,26 @@ class ExcelService:
         df.to_csv(response, index=False)
         
         return response
+
+    @staticmethod
+    def _clean_row_data_for_json(row_data):
+        """
+        Clean row data dictionary to make it JSON serializable by handling NaT values
+        
+        Args:
+            row_data: Dictionary containing row data that may have NaT values
+            
+        Returns:
+            dict: Cleaned dictionary with NaT values converted to None
+        """
+        cleaned_data = {}
+        
+        for key, value in row_data.items():
+            if pd.isna(value):
+                cleaned_data[key] = None
+            elif hasattr(value, 'isoformat'):  # Handle datetime objects
+                cleaned_data[key] = value.isoformat()
+            else:
+                cleaned_data[key] = str(value) if value is not None else None
+                
+        return cleaned_data
