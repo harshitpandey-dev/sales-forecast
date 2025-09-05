@@ -94,44 +94,51 @@ export default function ForecastsPage() {
 
   // Get unique items and customers for filters
   const uniqueItems = Array.from(
-    new Set(forecasts.map((f) => f.item_name))
+    new Set(forecasts.filter((f) => f?.item_name).map((f) => f.item_name))
   ).sort();
   const uniqueCustomers = Array.from(
-    new Set(forecasts.map((f) => f.customer_name))
+    new Set(
+      forecasts.filter((f) => f?.customer_name).map((f) => f.customer_name)
+    )
   ).sort();
 
   // Transform data for the table component (to match legacy format)
-  const salesData = historicalSales.map((sale) => ({
-    date: sale.date || new Date().toISOString().substring(0, 10),
-    customer_name: sale.customer?.customer_name || "",
-    item: sale.item?.item_name || "",
-    qty: sale.qty || 0,
-    rate: sale.rate || 0,
-    unit: sale.unit || "Pieces",
-  }));
+  const salesData = historicalSales
+    .filter(
+      (sale) =>
+        sale?.date && sale?.customer?.customer_name && sale?.item?.item_name
+    )
+    .map((sale) => ({
+      date: sale.date || new Date().toISOString().substring(0, 10),
+      customer_name: sale.customer?.customer_name || "",
+      item: sale.item?.item_name || "",
+      qty: sale.qty || 0,
+      rate: sale.rate || 0,
+      unit: sale.unit || "Pieces",
+    }));
 
   const itemForecasts = forecasts
-    .filter((f) => f.item_name)
+    .filter((f) => f?.item_name && f?.forecast_month)
     .map((forecast) => ({
       item: forecast.item_name,
       month: forecast.forecast_month?.substring(0, 7) || "",
       predicted_qty: forecast.final_quantity || 0,
       adjustment_factor: 1.0,
-      forecast_type: "item",
+      forecast_type: "item" as const,
       confidence: 0.8,
-      trend: "stable",
+      trend: "stable" as const,
     }));
 
   const customerForecasts = forecasts
-    .filter((f) => f.customer_name)
+    .filter((f) => f?.customer_name && f?.forecast_month)
     .map((forecast) => ({
       customer_name: forecast.customer_name,
       month: forecast.forecast_month?.substring(0, 7) || "",
       predicted_value: forecast.final_value || 0,
       adjustment_factor: 1.0,
-      forecast_type: "customer",
+      forecast_type: "customer" as const,
       confidence: 0.8,
-      trend: "stable",
+      trend: "stable" as const,
     }));
 
   // Component for Items Forecast Table
@@ -193,20 +200,20 @@ export default function ForecastsPage() {
         forecastService.getHistoricalSales(),
       ]);
 
-      console.log({ forecastResults, salesData });
-
-      //@ts-ignore
-      setForecasts(forecastResults?.results);
-      //@ts-ignore
-      setHistoricalSales(salesData?.results);
+      // Set the data directly since the service now handles pagination
+      setForecasts(forecastResults || []);
+      setHistoricalSales(salesData || []);
 
       // Set default filter to first item if available
-      if (forecastResults.length > 0) {
+      if (forecastResults && forecastResults.length > 0) {
         const firstItem = forecastResults[0].item_name;
         setSelectedFilter({ type: "item", value: firstItem });
       }
     } catch (err: any) {
-      setError(err.message);
+      console.error("Error loading data:", err);
+      setError(err.message || "Failed to load data");
+      setForecasts([]);
+      setHistoricalSales([]);
     } finally {
       setLoading(false);
     }
@@ -221,20 +228,26 @@ export default function ForecastsPage() {
         months_to_forecast: 3,
       });
 
-      notifications.show({
-        title: "Success",
-        message: `Successfully generated ${result.forecasts_created} forecasts!`,
-        color: "green",
-        icon: <IconTrendingUp size={16} />,
-      });
+      if (result.success) {
+        notifications.show({
+          title: "Success",
+          message: `Successfully generated ${result.forecasts_created} forecasts!`,
+          color: "green",
+          icon: <IconTrendingUp size={16} />,
+        });
 
-      // Reload data after generation
-      await loadData();
+        // Reload data after generation
+        await loadData();
+      } else {
+        throw new Error(result.message || "Forecast generation failed");
+      }
     } catch (err: any) {
-      setError(err.message);
+      console.error("Error generating forecasts:", err);
+      const errorMessage = err.message || "Failed to generate forecasts";
+      setError(errorMessage);
       notifications.show({
         title: "Error",
-        message: err.message,
+        message: errorMessage,
         color: "red",
         icon: <IconAlertCircle size={16} />,
       });
@@ -246,12 +259,20 @@ export default function ForecastsPage() {
   const exportForecasts = async () => {
     try {
       const blob = await forecastService.exportForecasts();
+
+      // Validate blob
+      if (!blob || blob.size === 0) {
+        throw new Error("Export file is empty");
+      }
+
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
       a.download = `forecasts_${new Date().toISOString().split("T")[0]}.csv`;
       document.body.appendChild(a);
       a.click();
+
+      // Cleanup
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
 
@@ -262,9 +283,11 @@ export default function ForecastsPage() {
         icon: <IconDownload size={16} />,
       });
     } catch (err: any) {
+      console.error("Error exporting forecasts:", err);
+      const errorMessage = err.message || "Failed to export forecasts";
       notifications.show({
         title: "Error",
-        message: "Failed to export forecasts",
+        message: errorMessage,
         color: "red",
         icon: <IconAlertCircle size={16} />,
       });
