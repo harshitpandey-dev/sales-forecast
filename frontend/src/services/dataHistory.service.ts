@@ -124,24 +124,86 @@ export interface HistoricalSalesRecord {
   unit: string;
   rate: number;
   total_value: number;
+  created_at: string;
+}
+
+export interface HistoricalSalesFilters {
+  item?: string;
+  customer?: string;
+  start_date?: string;
+  end_date?: string;
+}
+
+export interface PaginatedResponse<T> {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: T[];
 }
 
 class DataHistoryService {
   /**
-   * Get historical sales records
+   * Helper method to fetch all paginated data
    */
-  async getHistoricalSales(): Promise<HistoricalSalesRecord[]> {
+  private async fetchAllPages<T>(
+    baseUrl: string,
+    params?: URLSearchParams
+  ): Promise<T[]> {
+    const allResults: T[] = [];
+    let nextUrl: string | null = baseUrl;
+
+    // Add params to the base URL if provided
+    if (params && params.toString()) {
+      nextUrl = `${baseUrl}?${params.toString()}`;
+    }
+
+    while (nextUrl) {
+      try {
+        const response: any = await apiUtils.get<PaginatedResponse<T>>(nextUrl);
+        const data: any = response.data || response;
+
+        if (data.results && Array.isArray(data.results)) {
+          allResults.push(...data.results);
+          nextUrl = data.next;
+        } else {
+          // If response is not paginated, return it directly
+          return Array.isArray(data) ? data : [data];
+        }
+      } catch (error) {
+        console.error(`Error fetching page from ${nextUrl}:`, error);
+        throw error;
+      }
+    }
+
+    return allResults;
+  }
+
+  /**
+   * Get historical sales records with optional filters - fetches all pages
+   */
+  async getHistoricalSales(
+    filters?: HistoricalSalesFilters
+  ): Promise<HistoricalSalesRecord[]> {
     try {
-      const response = await apiUtils.get<HistoricalSalesRecord[]>(
-        "/historical-sales/"
+      const params = new URLSearchParams();
+      if (filters) {
+        Object.entries(filters).forEach(([key, value]) => {
+          if (value !== undefined && value !== null) {
+            params.append(key, String(value));
+          }
+        });
+      }
+
+      return await this.fetchAllPages<HistoricalSalesRecord>(
+        "/historical-sales/",
+        params
       );
-      //@ts-ignore
-      return response.data || response?.results || [];
     } catch (error: any) {
       console.error("Get historical sales error:", error);
       const errorMessage =
         error.response?.data?.message ||
         error.response?.data?.error ||
+        error.message ||
         "Failed to fetch historical sales data.";
       throw new Error(errorMessage);
     }
@@ -155,16 +217,42 @@ class DataHistoryService {
     data: Partial<HistoricalSalesRecord>
   ): Promise<HistoricalSalesRecord> {
     try {
-      const response = await apiUtils.put<HistoricalSalesRecord>(
+      // Validate input
+      if (!id || id <= 0) {
+        throw new Error("Invalid sales record ID");
+      }
+
+      if (!data || Object.keys(data).length === 0) {
+        throw new Error("No data provided for update");
+      }
+
+      // Validate numeric fields
+      if (data.qty !== undefined && (isNaN(data.qty) || data.qty < 0)) {
+        throw new Error("Quantity must be a valid non-negative number");
+      }
+
+      if (data.rate !== undefined && (isNaN(data.rate) || data.rate < 0)) {
+        throw new Error("Rate must be a valid non-negative number");
+      }
+
+      const response = await apiUtils.patch<HistoricalSalesRecord>(
         `/historical-sales/${id}/`,
         data
       );
-      return response.data || (response as any);
+      const result = response.data || (response as any);
+
+      // Validate response structure
+      if (!result || !result.id) {
+        throw new Error("Invalid update response format");
+      }
+
+      return result;
     } catch (error: any) {
       console.error("Update historical sales error:", error);
       const errorMessage =
         error.response?.data?.message ||
         error.response?.data?.error ||
+        error.message ||
         "Failed to update historical sales record.";
       throw new Error(errorMessage);
     }
@@ -175,12 +263,26 @@ class DataHistoryService {
    */
   async deleteHistoricalSales(id: number): Promise<void> {
     try {
+      // Validate input
+      if (!id || id <= 0) {
+        throw new Error("Invalid sales record ID");
+      }
+
       await apiUtils.delete(`/historical-sales/${id}/`);
     } catch (error: any) {
       console.error("Delete historical sales error:", error);
+
+      // Handle specific HTTP status codes
+      if (error.response?.status === 404) {
+        throw new Error("Sales record not found");
+      } else if (error.response?.status === 403) {
+        throw new Error("You don't have permission to delete this record");
+      }
+
       const errorMessage =
         error.response?.data?.message ||
         error.response?.data?.error ||
+        error.message ||
         "Failed to delete historical sales record.";
       throw new Error(errorMessage);
     }
@@ -193,6 +295,15 @@ class DataHistoryService {
     records: HistoricalSalesRecord[]
   ): Promise<void> {
     try {
+      // Validate input
+      if (!Array.isArray(records)) {
+        throw new Error("Invalid records data");
+      }
+
+      if (records.length === 0) {
+        throw new Error("No records to export");
+      }
+
       const headers = [
         "Date",
         "Invoice",
@@ -203,36 +314,59 @@ class DataHistoryService {
         "Rate",
         "Total",
       ];
+
       const csvContent = [
         headers.join(","),
-        ...records.map((record) =>
-          [
-            record.date,
-            record.inv_no,
-            `"${record.customer.customer_name}"`,
-            `"${record.item.item_name}"`,
-            record.qty,
-            record.unit,
-            record.rate,
-            record.total_value.toFixed(2),
-          ].join(",")
-        ),
+        ...records
+          .map((record) => {
+            // Validate record structure
+            if (
+              !record ||
+              !record.customer?.customer_name ||
+              !record.item?.item_name
+            ) {
+              console.warn("Invalid record skipped during export:", record);
+              return null;
+            }
+
+            return [
+              record.date || "",
+              `"${(record.inv_no || "").replace(/"/g, '""')}"`, // Escape quotes
+              `"${record.customer.customer_name.replace(/"/g, '""')}"`,
+              `"${record.item.item_name.replace(/"/g, '""')}"`,
+              record.qty || 0,
+              `"${(record.unit || "").replace(/"/g, '""')}"`,
+              record.rate || 0,
+              (record.total_value || 0).toFixed(2),
+            ].join(",");
+          })
+          .filter((row) => row !== null), // Remove null rows
       ].join("\n");
 
-      const blob = new Blob([csvContent], { type: "text/csv" });
+      if (csvContent.split("\n").length <= 1) {
+        throw new Error("No valid records to export");
+      }
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
       link.download = `sales_history_${
         new Date().toISOString().split("T")[0]
       }.csv`;
+
+      // Trigger download
       document.body.appendChild(link);
       link.click();
+
+      // Cleanup
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
     } catch (error: any) {
       console.error("Export historical sales error:", error);
-      throw new Error("Failed to export historical sales data.");
+      const errorMessage =
+        error.message || "Failed to export historical sales data.";
+      throw new Error(errorMessage);
     }
   }
 }

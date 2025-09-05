@@ -149,31 +149,54 @@ export default function DataHistoryPage() {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const salesData = await dataHistoryService.getHistoricalSales();
-      setRecords(salesData);
 
-      // Extract unique customers and items
+      // Prepare filters for the API call
+      const apiFilters: any = {};
+      if (filters.customer !== "all") {
+        apiFilters.customer = filters.customer;
+      }
+      if (filters.item !== "all") {
+        apiFilters.item = filters.item;
+      }
+      if (filters.dateRange.start) {
+        apiFilters.start_date = filters.dateRange.start
+          .toISOString()
+          .split("T")[0];
+      }
+      if (filters.dateRange.end) {
+        apiFilters.end_date = filters.dateRange.end.toISOString().split("T")[0];
+      }
+
+      const salesData = await dataHistoryService.getHistoricalSales(apiFilters);
+      setRecords(salesData || []);
+
+      // Extract unique customers and items from the fetched data
       const customers = Array.from(
         new Set(
-          salesData.map(
-            (record: HistoricalSalesRecord) => record.customer.customer_name
-          )
+          salesData
+            .filter((record) => record?.customer?.customer_name)
+            .map(
+              (record: HistoricalSalesRecord) => record.customer.customer_name
+            )
         )
       ).sort();
+
       const items = Array.from(
         new Set(
-          salesData.map(
-            (record: HistoricalSalesRecord) => record.item.item_name
-          )
+          salesData
+            .filter((record) => record?.item?.item_name)
+            .map((record: HistoricalSalesRecord) => record.item.item_name)
         )
       ).sort();
+
       setUniqueCustomers(customers);
       setUniqueItems(items);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error fetching sales data:", error);
+      setRecords([]);
       notifications.show({
         title: "Error",
-        message: "Failed to load sales data",
+        message: error.message || "Failed to load sales data",
         color: "red",
       });
     } finally {
@@ -221,6 +244,15 @@ export default function DataHistoryPage() {
       requestAnimationFrame(() => {
         try {
           let filtered = records.filter((record) => {
+            // Validate record structure
+            if (
+              !record ||
+              !record.customer?.customer_name ||
+              !record.item?.item_name
+            ) {
+              return false;
+            }
+
             // Text search
             if (debouncedSearch) {
               const searchLower = debouncedSearch.toLowerCase();
@@ -254,14 +286,26 @@ export default function DataHistoryPage() {
 
             // Date range filter
             if (filters.dateRange.start || filters.dateRange.end) {
-              const recordDate = new Date(record.date);
-              if (
-                filters.dateRange.start &&
-                recordDate < filters.dateRange.start
-              ) {
-                return false;
-              }
-              if (filters.dateRange.end && recordDate > filters.dateRange.end) {
+              try {
+                const recordDate = new Date(record.date);
+                if (isNaN(recordDate.getTime())) {
+                  return false; // Invalid date
+                }
+
+                if (
+                  filters.dateRange.start &&
+                  recordDate < filters.dateRange.start
+                ) {
+                  return false;
+                }
+                if (
+                  filters.dateRange.end &&
+                  recordDate > filters.dateRange.end
+                ) {
+                  return false;
+                }
+              } catch (error) {
+                console.warn("Invalid date format:", record.date);
                 return false;
               }
             }
@@ -273,32 +317,37 @@ export default function DataHistoryPage() {
           filtered = filtered.sort((a, b) => {
             let aValue: any, bValue: any;
 
-            switch (sortField) {
-              case "customer_name":
-                aValue = a.customer.customer_name;
-                bValue = b.customer.customer_name;
-                break;
-              case "item_name":
-                aValue = a.item.item_name;
-                bValue = b.item.item_name;
-                break;
-              case "date":
-                aValue = new Date(a.date).getTime();
-                bValue = new Date(b.date).getTime();
-                break;
-              default:
-                aValue = a[sortField as keyof SalesRecord];
-                bValue = b[sortField as keyof SalesRecord];
-            }
+            try {
+              switch (sortField) {
+                case "customer_name":
+                  aValue = a.customer?.customer_name || "";
+                  bValue = b.customer?.customer_name || "";
+                  break;
+                case "item_name":
+                  aValue = a.item?.item_name || "";
+                  bValue = b.item?.item_name || "";
+                  break;
+                case "date":
+                  aValue = new Date(a.date || 0).getTime();
+                  bValue = new Date(b.date || 0).getTime();
+                  break;
+                default:
+                  aValue = a[sortField as keyof SalesRecord] || "";
+                  bValue = b[sortField as keyof SalesRecord] || "";
+              }
 
-            if (typeof aValue === "string" && typeof bValue === "string") {
-              aValue = aValue.toLowerCase();
-              bValue = bValue.toLowerCase();
-            }
+              if (typeof aValue === "string" && typeof bValue === "string") {
+                aValue = aValue.toLowerCase();
+                bValue = bValue.toLowerCase();
+              }
 
-            if (aValue < bValue) return sortDirection === "asc" ? -1 : 1;
-            if (aValue > bValue) return sortDirection === "asc" ? 1 : -1;
-            return 0;
+              if (aValue < bValue) return sortDirection === "asc" ? -1 : 1;
+              if (aValue > bValue) return sortDirection === "asc" ? 1 : -1;
+              return 0;
+            } catch (error) {
+              console.warn("Error during sorting:", error);
+              return 0;
+            }
           });
 
           setFilteredRecords(filtered);
@@ -306,6 +355,7 @@ export default function DataHistoryPage() {
           setSearchLoading(false);
         } catch (error) {
           console.error("Error filtering records:", error);
+          setFilteredRecords([]);
           setSearchLoading(false);
         }
       });
@@ -327,46 +377,94 @@ export default function DataHistoryPage() {
     try {
       setLoading(true);
 
-      // Send all edited records to backend
-      for (const [recordId, changes] of Object.entries(editedRecords)) {
-        // Get the original record to include required fields
-        const originalRecord = records.find((r) => r.id === Number(recordId));
-        if (!originalRecord) continue;
-
-        // Merge changes with original record to ensure all required fields are present
-        const qty =
-          changes.qty !== undefined ? changes.qty : originalRecord.qty;
-        const rate =
-          changes.rate !== undefined ? changes.rate : originalRecord.rate;
-        const total_value = Math.round(qty * rate * 100) / 100; // Round to 2 decimal places
-
-        const updateData = {
-          date: originalRecord.date,
-          inv_no: originalRecord.inv_no,
-          qty: qty,
-          unit: changes.unit !== undefined ? changes.unit : originalRecord.unit,
-          rate: rate,
-          total_value: total_value,
-        };
-
-        await dataHistoryService.updateHistoricalSales(
-          Number(recordId),
-          updateData
-        );
+      const editedRecordIds = Object.keys(editedRecords);
+      if (editedRecordIds.length === 0) {
+        notifications.show({
+          title: "Info",
+          message: "No changes to save",
+          color: "blue",
+        });
+        return;
       }
 
-      notifications.show({
-        title: "Success",
-        message: "All changes saved successfully",
-        color: "green",
-      });
+      let successCount = 0;
+      let errorCount = 0;
+      const errors: string[] = [];
 
-      setEditedRecords({});
-      setHasUnsavedChanges(false);
-      setEditingCell(null);
+      // Send all edited records to backend
+      for (const recordIdStr of editedRecordIds) {
+        try {
+          const recordId = Number(recordIdStr);
+          const changes = editedRecords[recordId];
 
-      // Refresh data
-      await fetchData();
+          if (!changes || Object.keys(changes).length === 0) {
+            continue;
+          }
+
+          // Get the original record to include required fields
+          const originalRecord = records.find((r) => r.id === recordId);
+          if (!originalRecord) {
+            errors.push(`Record with ID ${recordId} not found`);
+            errorCount++;
+            continue;
+          }
+
+          // Merge changes with original record to ensure all required fields are present
+          const qty =
+            changes.qty !== undefined ? changes.qty : originalRecord.qty;
+          const rate =
+            changes.rate !== undefined ? changes.rate : originalRecord.rate;
+          const total_value = Math.round(qty * rate * 100) / 100; // Round to 2 decimal places
+
+          const updateData = {
+            date: originalRecord.date,
+            inv_no: originalRecord.inv_no || "",
+            qty: qty,
+            unit:
+              changes.unit !== undefined ? changes.unit : originalRecord.unit,
+            rate: rate,
+            total_value: total_value,
+          };
+
+          await dataHistoryService.updateHistoricalSales(recordId, updateData);
+          successCount++;
+        } catch (error: any) {
+          console.error(`Error updating record ${recordIdStr}:`, error);
+          errors.push(`Record ${recordIdStr}: ${error.message}`);
+          errorCount++;
+        }
+      }
+
+      // Show appropriate notification
+      if (successCount > 0 && errorCount === 0) {
+        notifications.show({
+          title: "Success",
+          message: `All ${successCount} changes saved successfully`,
+          color: "green",
+        });
+      } else if (successCount > 0 && errorCount > 0) {
+        notifications.show({
+          title: "Partial Success",
+          message: `${successCount} changes saved, ${errorCount} failed`,
+          color: "yellow",
+        });
+      } else {
+        notifications.show({
+          title: "Error",
+          message: `Failed to save changes: ${errors.join(", ")}`,
+          color: "red",
+        });
+      }
+
+      // Clear edited records and refresh data only if some changes were successful
+      if (successCount > 0) {
+        setEditedRecords({});
+        setHasUnsavedChanges(false);
+        setEditingCell(null);
+
+        // Refresh data
+        await fetchData();
+      }
 
       // Handle pending page change
       if (pendingPageChange !== null) {
@@ -374,11 +472,11 @@ export default function DataHistoryPage() {
         setPendingPageChange(null);
         closeWarningModal();
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error saving changes:", error);
       notifications.show({
         title: "Error",
-        message: "Failed to save changes",
+        message: error.message || "Failed to save changes",
         color: "red",
       });
     } finally {
@@ -465,33 +563,55 @@ export default function DataHistoryPage() {
     if (!recordToDelete) return;
 
     try {
+      setLoading(true);
       await dataHistoryService.deleteHistoricalSales(recordToDelete);
+
       notifications.show({
         title: "Success",
         message: "Record deleted successfully",
         color: "green",
       });
+
+      // Refresh data
       await fetchData();
+
       closeDeleteModal();
       setRecordToDelete(null);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error deleting record:", error);
       notifications.show({
         title: "Error",
-        message: "Failed to delete record",
+        message: error.message || "Failed to delete record",
         color: "red",
       });
+    } finally {
+      setLoading(false);
     }
   };
 
   const exportToCSV = async () => {
     try {
+      if (!Array.isArray(filteredRecords) || filteredRecords.length === 0) {
+        notifications.show({
+          title: "Info",
+          message: "No data to export",
+          color: "blue",
+        });
+        return;
+      }
+
       await dataHistoryService.exportHistoricalSalesToCSV(filteredRecords);
-    } catch (error) {
+
+      notifications.show({
+        title: "Success",
+        message: `Exported ${filteredRecords.length} records successfully`,
+        color: "green",
+      });
+    } catch (error: any) {
       console.error("Error exporting CSV:", error);
       notifications.show({
         title: "Error",
-        message: "Failed to export data",
+        message: error.message || "Failed to export data",
         color: "red",
       });
     }
@@ -511,26 +631,31 @@ export default function DataHistoryPage() {
     record: SalesRecord,
     field: string
   ): string | number => {
-    const edited = editedRecords[record.id];
-    if (edited && field in edited) {
-      return edited[field as keyof SalesRecord] as string | number;
-    }
+    try {
+      const edited = editedRecords[record.id];
+      if (edited && field in edited) {
+        return edited[field as keyof SalesRecord] as string | number;
+      }
 
-    switch (field) {
-      case "customer_name":
-        return record.customer.customer_name;
-      case "item_name":
-        return record.item.item_name;
-      case "inv_no":
-        return record.inv_no;
-      case "qty":
-        return record.qty;
-      case "unit":
-        return record.unit;
-      case "rate":
-        return record.rate;
-      default:
-        return "";
+      switch (field) {
+        case "customer_name":
+          return record.customer?.customer_name || "";
+        case "item_name":
+          return record.item?.item_name || "";
+        case "inv_no":
+          return record.inv_no || "";
+        case "qty":
+          return record.qty || 0;
+        case "unit":
+          return record.unit || "";
+        case "rate":
+          return record.rate || 0;
+        default:
+          return "";
+      }
+    } catch (error) {
+      console.warn(`Error getting display value for field ${field}:`, error);
+      return "";
     }
   }; // Pagination
   const totalPages = Math.ceil(filteredRecords.length / recordsPerPage);
