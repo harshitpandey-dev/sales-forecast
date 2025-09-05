@@ -57,40 +57,72 @@ sales-forecast-platform/
 
 - Docker and Docker Compose
 - PostgreSQL database (local or hosted)
+- Linux VM (for production) or local development environment
 
-### 1. Environment Setup
+### 1. Database Setup
 
-Create a PostgreSQL database:
+#### For Development
 
 ```sql
+-- Connect to PostgreSQL as superuser
+sudo -u postgres psql
+
+-- Create database and user
 CREATE DATABASE sales_forecast_db;
-CREATE USER postgres WITH PASSWORD 'password123';
-GRANT ALL PRIVILEGES ON DATABASE sales_forecast_db TO postgres;
+CREATE USER sales_forecast_user WITH PASSWORD 'dev_password123';
+GRANT ALL PRIVILEGES ON DATABASE sales_forecast_db TO sales_forecast_user;
+ALTER USER sales_forecast_user CREATEDB;
+\q
 ```
 
-### 2. Environment Configuration
-
-Update the database connection in `docker-compose.yml`:
-
-```yaml
-environment:
-  - DB_NAME=sales_forecast_db
-  - DB_USER=postgres
-  - DB_PASSWORD=password123
-  - DB_HOST=host.docker.internal
-  - DB_PORT=5432
-```
-
-### 3. Start the Application
+#### For Production
 
 ```bash
+# Using command line (requires postgres password)
+createdb -U postgres sales_forecast_db
+
+# Or use the automated deployment script
+./deploy.sh  # Will prompt for database setup
+```
+
+### 2. Development Setup
+
+```bash
+# Clone repository
+git clone <your-repo-url>
 cd sales-forecast-platform
+
+# Copy environment file
+cp .env.example .env
+
+# Update database credentials in .env
+DB_NAME=sales_forecast_db
+DB_USER=postgres
+DB_PASSWORD=your_password
+DB_HOST=localhost  # or host.docker.internal for Docker
+
+# Start services
 docker-compose up --build
 ```
 
+### 3. Production Deployment
+
+```bash
+# Automated deployment on Linux VM
+chmod +x deploy.sh
+./deploy.sh
+```
+
+The deployment script will:
+
+- Install required packages (only if missing)
+- Create database automatically
+- Build and deploy with Docker + nginx
+- Set up systemd services for auto-start
+
 ### 4. Initialize Database
 
-Once the containers are running, initialize the database:
+Once deployed, initialize the database:
 
 ```bash
 # Run migrations
@@ -115,36 +147,6 @@ After running the seed command:
 
 - **Username**: test@example.com
 - **Password**: password
-
-## API Endpoints
-
-### Authentication
-
-- `POST /api/auth/register/` - User registration
-- `POST /api/auth/login/` - User login
-- `POST /api/auth/refresh/` - Token refresh
-- `GET /api/auth/profile/` - Get user profile
-
-### Data Management
-
-- `GET /api/template/` - Download Excel template
-- `POST /api/upload/` - Upload Excel file
-- `GET /api/historical-sales/` - Get historical sales data
-
-### Forecasting
-
-- `POST /api/forecast/generate/` - Generate forecasts
-- `GET /api/forecast/results/` - Get forecast results
-- `PUT /api/forecast/results/{id}/` - Update forecast
-- `GET /api/forecast/download/` - Download forecasts as CSV
-
-### Master Data
-
-- `GET /api/items/` - Get items list
-- `GET /api/customers/` - Get customers list
-- `GET /api/dashboard/stats/` - Get dashboard statistics
-
-## Development
 
 ### Backend Development
 
@@ -198,28 +200,46 @@ npm test
 
 ## Project Status
 
-This is a complete MVP implementation with all core features:
+This is a complete production-ready implementation with all core features:
 
-✅ **Phase 0**: Docker containerization  
-✅ **Phase 1**: Django backend with forecasting engine  
-🚧 **Phase 2**: React frontend with Mantine UI (In Progress)
+✅ **Backend**: Django REST API with Docker deployment  
+✅ **Frontend**: React TypeScript with Mantine UI  
+✅ **Infrastructure**: Docker + nginx production setup  
+✅ **Database**: PostgreSQL with automated setup  
+✅ **Deployment**: Automated scripts for Linux VMs
 
-### Completed Backend Features
+### Completed Features
+
+#### Backend
 
 - Multi-tenant database models
 - JWT authentication system
 - Excel file processing service
 - Linear regression forecasting engine
-- Complete REST API
+- Complete REST API with pagination
+- Health check endpoints
 - Database seeding management command
 
-### Frontend Components (To Be Completed)
+#### Frontend
 
-- Layout components (AuthLayout, AppLayout)
-- Authentication pages (Login, Register)
-- Dashboard with statistics and charts
-- File upload interface
-- Forecasting management interface
-- Data history viewer
+- Complete dashboard with time-based filtering (3M/6M/12M)
+- Authentication system (Login, Register)
+- File upload interface with progress tracking
+- Forecasting management and editing
+- Data history viewer with pagination
+- Responsive design with Mantine UI
 
-The backend is fully functional and can be tested via API endpoints. The frontend framework is set up and ready for component development.
+#### Infrastructure
+
+- Docker containerization with gunicorn
+- nginx reverse proxy configuration
+- Automated deployment scripts
+- SSL-ready configuration
+- Systemd service integration
+- Database backup and monitoring tools
+
+## 📚 Documentation
+
+- **[DEPLOYMENT.md](DEPLOYMENT.md)** - Complete deployment guide with Docker + nginx setup
+
+The platform is production-ready and can be deployed immediately on any Linux VM!

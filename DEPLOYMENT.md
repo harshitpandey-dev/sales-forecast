@@ -2,71 +2,322 @@
 
 ## Overview
 
-This guide covers the deployment process for the Sales Forecast Platform, which consists of a Django REST API backend and React TypeScript frontend.
+This guide covers the deployment process for the Sales Forecast Platform using Docker backend and nginx frontend on a Linux VM with existing infrastructure.
 
 ## Prerequisites
 
-- Docker and Docker Compose
-- PostgreSQL database (local or hosted)
-- Node.js 18+ (for local development)
-- Python 3.11+ (for local development)
+- Linux VM with existing projects (Ubuntu 20.04+ recommended)
+- PostgreSQL installed and running
+- Basic packages: curl, git (others will be installed automatically if needed)
 
-## Pre-Deployment Checklist
+## 🚀 Quick Start (Recommended)
 
-### 1. Environment Configuration
+### Automated Deployment
 
-1. Copy `.env.example` to `.env`
-2. Update the following variables for production:
-   ```bash
-   DEBUG=0
-   SECRET_KEY=your-production-secret-key-minimum-50-characters
-   ALLOWED_HOSTS=your-domain.com,www.your-domain.com
-   DB_PASSWORD=secure-database-password
-   REACT_APP_API_URL=https://your-api-domain.com/api
-   ```
+For the fastest setup on any Linux VM:
+
+```bash
+# Clone your repository
+git clone <your-repo-url>
+cd sales-forecast-platform
+
+# Make deploy script executable
+chmod +x deploy.sh
+
+# Run automated deployment
+./deploy.sh
+```
+
+The deployment script will:
+
+- Check and install only missing packages (Docker, nginx, etc.)
+- Create PostgreSQL database automatically
+- Build frontend and backend
+- Configure nginx with your domain
+- Set up systemd services for auto-start
+- Initialize database and create admin user
+
+## Architecture
+
+- **Frontend**: React app served by nginx (port 80/443)
+- **Backend**: Django in Docker container with gunicorn (port 8000)
+- **Database**: PostgreSQL (local or external)
+- **Reverse Proxy**: nginx handles routing and static files
+
+```
+Internet → nginx (80/443) → React Frontend (Static)
+              ↓
+          API Proxy → Docker Backend (8000) → Django + Gunicorn
+                            ↓
+                      PostgreSQL Database
+```
+
+## Database Setup
+
+### Automatic (via deploy.sh)
+
+The deployment script will:
+
+- Prompt for PostgreSQL password
+- Create database `sales_forecast_db`
+- Configure environment variables automatically
+
+### Manual Database Creation
+
+```bash
+# Connect as postgres user
+sudo -u postgres psql
+
+# Create database and user
+CREATE DATABASE sales_forecast_db;
+CREATE USER sales_forecast_user WITH PASSWORD 'your_secure_password';
+GRANT ALL PRIVILEGES ON DATABASE sales_forecast_db TO sales_forecast_user;
+ALTER USER sales_forecast_user CREATEDB;
+\q
+
+# Or using command line
+createdb -U postgres sales_forecast_db
+```
+
+### Alternative: Using existing PostgreSQL setup
+
+```bash
+# If you have existing PostgreSQL with credentials
+export PGPASSWORD=your_postgres_password
+createdb -h localhost -U postgres sales_forecast_db
+
+# Verify database creation
+psql -h localhost -U postgres -l | grep sales_forecast_db
+```
+
+Update the following variables for production:
+
+```bash
+DEBUG=0
+SECRET_KEY=your-production-secret-key-minimum-50-characters
+ALLOWED_HOSTS=your-domain.com,www.your-domain.com
+DB_PASSWORD=secure-database-password
+CORS_ALLOWED_ORIGINS=https://your-domain.com,https://www.your-domain.com
+```
 
 ### 2. Database Setup
 
-1. Ensure PostgreSQL is running and accessible
-2. Create database: `CREATE DATABASE sales_forecast_db;`
-3. Update database credentials in `.env`
+## Manual Deployment
 
-### 3. Initial Migration
+### 1. Environment Configuration
 
-The codebase includes a consolidated initial migration that creates all necessary tables:
-
-- Run: `python manage.py migrate` (this will apply `0001_initial.py`)
-
-### 4. Static Files (Production)
+Create production environment file:
 
 ```bash
-cd backend
-python manage.py collectstatic --noinput
+cp .env.production.example .env.production
 ```
 
-## Deployment Options
-
-### Option 1: Docker Compose (Recommended for Development/Testing)
+Update the following variables for production:
 
 ```bash
-# Build and start services
-docker-compose up --build
-
-# For production mode, update compose.yaml command to use gunicorn:
-# command: gunicorn salesforecast.wsgi:application --bind 0.0.0.0:8000
+DEBUG=0
+SECRET_KEY=your-production-secret-key-minimum-50-characters
+ALLOWED_HOSTS=your-domain.com,www.your-domain.com
+DB_PASSWORD=secure-database-password
+CORS_ALLOWED_ORIGINS=https://your-domain.com,https://www.your-domain.com
 ```
 
-### Option 2: Manual Deployment
-
-#### Backend Deployment
+### 2. Backend Deployment (Docker)
 
 ```bash
-cd backend
-pip install -r requirements.txt
+# Build and start backend with Docker
+docker-compose -f compose.production.yaml build
+docker-compose -f compose.production.yaml up -d
+
+# Run database migrations
+docker-compose -f compose.production.yaml exec backend python manage.py migrate
+
+# Collect static files
+docker-compose -f compose.production.yaml exec backend python manage.py collectstatic --noinput
+```
+
+### 3. Frontend Deployment (nginx)
+
+```bash
+# Build frontend
+cd frontend
+npm install
+npm run build
+
+# Copy nginx configuration
+sudo cp nginx.conf /etc/nginx/sites-available/sales-forecast
+sudo ln -s /etc/nginx/sites-available/sales-forecast /etc/nginx/sites-enabled/
+
+# Update paths in nginx config if needed
+sudo nano /etc/nginx/sites-available/sales-forecast
+
+# Test and restart nginx
+sudo nginx -t
+sudo systemctl restart nginx
+```
+
+### 4. Frontend Deployment (nginx)
+
+```bash
+# Build frontend
+cd frontend
+npm install
+npm run build
+
+# Copy nginx configuration
+sudo cp nginx.conf /etc/nginx/sites-available/sales-forecast
+sudo ln -s /etc/nginx/sites-available/sales-forecast /etc/nginx/sites-enabled/
+
+# Update paths in nginx config if needed
+sudo nano /etc/nginx/sites-available/sales-forecast
+
+# Test and restart nginx
+sudo nginx -t
+sudo systemctl restart nginx
+```
+
+## Create Initial Admin User
+
+After deployment, create an initial admin user to access the platform:
+
+```bash
+# Create admin user with default settings
+docker-compose -f compose.production.yaml exec backend python manage.py seed_db
+
+# Or customize the admin user details
+docker-compose -f compose.production.yaml exec backend python manage.py seed_db --company "Your Company Name" --username "admin@yourcompany.com" --password "secure_password" --first-name "Admin" --last-name "User"
+```
+
+This command creates:
+
+- An initial company
+- An admin user with superuser privileges
+- Login credentials for accessing the platform
+
+⚠️ **Important**: Change the password after first login for security!
+
+## Key Files
+
+| File                      | Purpose                        |
+| ------------------------- | ------------------------------ |
+| `compose.production.yaml` | Docker setup for backend       |
+| `nginx.conf`              | nginx configuration            |
+| `.env.production.example` | Environment variables template |
+| `deploy.sh`               | Automated deployment script    |
+
+## Management Commands
+
+```bash
+# Backend logs
+docker-compose -f compose.production.yaml logs -f
+
+# Restart backend
+sudo systemctl restart sales-forecast
+
+# Restart nginx
+sudo systemctl restart nginx
+
+# Update frontend
+cd frontend && npm run build && sudo systemctl restart nginx
+
+# Database migration
+docker-compose -f compose.production.yaml exec backend python manage.py migrate
+
+# Create admin user
+docker-compose -f compose.production.yaml exec backend python manage.py seed_db
+```
+
+## nginx Configuration Features
+
+The included `nginx.conf` provides:
+
+- Frontend static file serving
+- API proxy to Docker backend
+- Static/media file serving
+- Gzip compression
+- Security headers
+- Health check endpoint
+- SSL-ready configuration
+
+## Docker Backend Features
+
+- **Gunicorn WSGI server** for production performance
+- **Health checks** for monitoring
+- **Non-root user** for security
+- **Volume mounts** for persistent data
+- **Auto-restart** policies
+
+## Security Checklist
+
+- [ ] Update SECRET_KEY in `.env.production`
+- [ ] Set DEBUG=0 in production
+- [ ] Configure proper ALLOWED_HOSTS
+- [ ] Set up SSL certificate
+- [ ] Change default admin password
+- [ ] Configure firewall (ports 80, 443, 22)
+- [ ] Regular security updates
+
+## SSL Configuration (Recommended)
+
+Install SSL certificate using Let's Encrypt:
+
+```bash
+# Install certbot
+sudo apt install certbot python3-certbot-nginx
+
+# Get SSL certificate
+sudo certbot --nginx -d your-domain.com -d www.your-domain.com
+
+# Auto-renewal (already set up by certbot)
+sudo crontab -l | grep certbot
+```
+
+## Troubleshooting
+
+1. **Backend not starting**: Check logs with `docker-compose -f compose.production.yaml logs`
+2. **nginx errors**: Check config with `sudo nginx -t`
+3. **Database connection**: Verify credentials in `.env.production`
+4. **Frontend not loading**: Check if build was successful and nginx is serving files
+5. **API calls failing**: Verify CORS settings and proxy configuration
+6. **Permission issues**: Ensure proper file ownership: `sudo chown -R $USER:$USER /var/www/sales-forecast`
+
+## Advanced Configuration
+
+### Custom Domain Setup
+
+1. Update `nginx.conf` with your domain name
+2. Update `.env.production` ALLOWED_HOSTS and CORS_ALLOWED_ORIGINS
+3. Set up DNS A records pointing to your server IP
+4. Configure SSL certificates for HTTPS
+
+### Database Backup
+
+```bash
+# Create database backup
+docker-compose -f compose.production.yaml exec -T backend pg_dump -h localhost -U postgres sales_forecast_db > backup.sql
+
+# Restore database backup
+docker-compose -f compose.production.yaml exec -T backend psql -h localhost -U postgres sales_forecast_db < backup.sql
+```
+
+### Monitoring Setup
+
+```bash
+# View real-time logs
+docker-compose -f compose.production.yaml logs -f backend
+
+# Monitor system resources
+htop
+df -h
+docker stats
+```
+
+This completes the Docker + nginx deployment setup for the Sales Forecast Platform!
 python manage.py migrate
 python manage.py collectstatic --noinput
 gunicorn salesforecast.wsgi:application --bind 0.0.0.0:8000
-```
+
+````
 
 #### Frontend Deployment
 
@@ -176,3 +427,4 @@ sales-forecast-platform/
 ```
 
 This deployment guide ensures a smooth production deployment of the Sales Forecast Platform.
+````
