@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Stack,
@@ -10,7 +10,6 @@ import {
   Alert,
   Title,
   Group,
-  Select,
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { IconAlertCircle } from "@tabler/icons-react";
@@ -80,7 +79,12 @@ export default function Register() {
   return (
     <AuthLayout>
       <Stack gap="lg">
-        <Title order={2} ta="center" mb="md">
+        <Title
+          order={2}
+          ta="center"
+          mb="md"
+          c="var(--mantine-primary-color-filled)"
+        >
           Create Account
         </Title>
 

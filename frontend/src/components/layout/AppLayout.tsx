@@ -188,7 +188,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
                     </Avatar>
                   </UnstyledButton>
                 </Menu.Target>
-                <Menu.Dropdown>
+                {/* <Menu.Dropdown>
                   <Menu.Label>
                     {user?.firstName} {user?.lastName}
                   </Menu.Label>
@@ -203,7 +203,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
                   >
                     Logout
                   </Menu.Item>
-                </Menu.Dropdown>
+                </Menu.Dropdown> */}
               </Menu>
               <ActionIcon
                 variant="subtle"
@@ -236,14 +236,14 @@ export default function AppLayout({ children }: AppLayoutProps) {
               </Group>
 
               <Group grow>
-                <Button
+                {/* <Button
                   variant="light"
                   leftSection={<IconSettings size={14} />}
                   size="xs"
                   fullWidth
                 >
                   Settings
-                </Button>
+                </Button> */}
                 <Button
                   variant="light"
                   color="red"

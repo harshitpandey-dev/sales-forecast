@@ -59,7 +59,12 @@ export default function Login() {
   return (
     <AuthLayout>
       <Stack gap="lg">
-        <Title order={2} ta="center" mb="md">
+        <Title
+          order={2}
+          ta="center"
+          mb="md"
+          c="var(--mantine-primary-color-filled)"
+        >
           Sign In
         </Title>
 
@@ -89,7 +94,7 @@ export default function Login() {
               {...form.getInputProps("password")}
             />
 
-            <Group justify="space-between" mt="md">
+            {/* <Group justify="space-between" mt="md">
               <Checkbox
                 label="Remember me"
                 {...form.getInputProps("rememberMe", { type: "checkbox" })}
@@ -97,7 +102,7 @@ export default function Login() {
               <Anchor component={Link} to="/forgot-password" size="sm">
                 Forgot password?
               </Anchor>
-            </Group>
+            </Group> */}
 
             <Button type="submit" fullWidth mt="md" loading={loading} size="md">
               Sign In
@@ -105,12 +110,12 @@ export default function Login() {
           </Stack>
         </form>
 
-        <Text ta="center" mt="md">
+        {/* <Text ta="center" mt="md">
           Don't have an account?{" "}
           <Anchor component={Link} to="/register" fw={500}>
             Sign up
           </Anchor>
-        </Text>
+        </Text> */}
 
         {/* Demo credentials */}
         <Alert color="blue" variant="light" mt="lg">

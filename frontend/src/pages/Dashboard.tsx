@@ -1,13 +1,11 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import {
   Grid,
-  Paper,
   Title,
   Text,
   Card,
   Group,
   Stack,
-  Badge,
   ActionIcon,
   Button,
   Container,
@@ -15,23 +13,22 @@ import {
   SegmentedControl,
   Box,
   SimpleGrid,
+  Alert,
 } from "@mantine/core";
 import {
   IconTrendingUp,
   IconUsers,
-  IconShoppingCart,
   IconCurrencyRupee,
   IconRefresh,
   IconArrowUp,
   IconArrowDown,
   IconPackage,
   IconReceipt,
+  IconAlertCircle,
 } from "@tabler/icons-react";
 import {
   LineChart,
   Line,
-  BarChart,
-  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -39,139 +36,64 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { useAuth } from "../store/AuthContext";
-
-// Dummy data
-const dummySalesData = [
-  {
-    date: "2024-01-15",
-    customer_name: "ABC Corp",
-    item: "Hex Bolt M8x40",
-    qty: 100,
-    rate: 5.5,
-    inv_no: "INV001",
-  },
-  {
-    date: "2024-01-20",
-    customer_name: "XYZ Ltd",
-    item: "Hex Nut M10",
-    qty: 200,
-    rate: 3.25,
-    inv_no: "INV002",
-  },
-  {
-    date: "2024-02-10",
-    customer_name: "Tech Industries",
-    item: "Washer M8",
-    qty: 150,
-    rate: 2.75,
-    inv_no: "INV003",
-  },
-  {
-    date: "2024-02-15",
-    customer_name: "ABC Corp",
-    item: "Hex Bolt M10x50",
-    qty: 80,
-    rate: 7.5,
-    inv_no: "INV004",
-  },
-  {
-    date: "2024-03-05",
-    customer_name: "Steel Works",
-    item: "Hex Bolt M8x40",
-    qty: 300,
-    rate: 5.5,
-    inv_no: "INV005",
-  },
-  {
-    date: "2024-03-12",
-    customer_name: "XYZ Ltd",
-    item: "Hex Nut M8",
-    qty: 250,
-    rate: 2.5,
-    inv_no: "INV006",
-  },
-  {
-    date: "2024-04-02",
-    customer_name: "Manufacturing Co",
-    item: "Washer M10",
-    qty: 180,
-    rate: 3.0,
-    inv_no: "INV007",
-  },
-  {
-    date: "2024-04-18",
-    customer_name: "Tech Industries",
-    item: "Hex Bolt M10x50",
-    qty: 120,
-    rate: 7.5,
-    inv_no: "INV008",
-  },
-  {
-    date: "2024-05-08",
-    customer_name: "ABC Corp",
-    item: "Hex Nut M10",
-    qty: 220,
-    rate: 3.25,
-    inv_no: "INV009",
-  },
-  {
-    date: "2024-05-25",
-    customer_name: "Steel Works",
-    item: "Hex Bolt M8x40",
-    qty: 400,
-    rate: 5.5,
-    inv_no: "INV010",
-  },
-];
-
-const chartData = [
-  { month: "Jan 2024", sales: 850000, quantity: 320, orders: 12 },
-  { month: "Feb 2024", sales: 950000, quantity: 380, orders: 15 },
-  { month: "Mar 2024", sales: 1200000, quantity: 450, orders: 18 },
-  { month: "Apr 2024", sales: 1100000, quantity: 420, orders: 16 },
-  { month: "May 2024", sales: 1350000, quantity: 520, orders: 22 },
-  { month: "Jun 2024", sales: 1500000, quantity: 580, orders: 25 },
-];
-
-interface DashboardStats {
-  totalSales: number;
-  totalItems: number;
-  totalCustomers: number;
-  totalOrders: number;
-  revenueGrowth: number;
-  salesGrowth: number;
-}
+import dashboardService, {
+  DashboardStats,
+  TopItem,
+  TopCustomer,
+  SalesTrendData,
+} from "../services/dashboard.service";
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [timeframe, setTimeframe] = useState("6months");
+  const [dashboardData, setDashboardData] = useState<{
+    stats: DashboardStats | null;
+    topItems: TopItem[];
+    topCustomers: TopCustomer[];
+    salesTrend: SalesTrendData[];
+  }>({
+    stats: null,
+    topItems: [],
+    topCustomers: [],
+    salesTrend: [],
+  });
+  const [error, setError] = useState<string | null>(null);
   const { user } = useAuth();
 
-  // Calculate stats from dummy data
-  const calculateStats = (): DashboardStats => {
-    const totalSales = dummySalesData.reduce(
-      (sum, record) => sum + record.qty * record.rate,
-      0
-    );
-    const totalItems = new Set(dummySalesData.map((record) => record.item))
-      .size;
-    const totalCustomers = new Set(
-      dummySalesData.map((record) => record.customer_name)
-    ).size;
-    const totalOrders = new Set(dummySalesData.map((record) => record.inv_no))
-      .size;
+  // Fetch dashboard data
+  const fetchDashboardData = async () => {
+    try {
+      setLoading(true);
+      setError(null);
 
-    return {
-      totalSales,
-      totalItems,
-      totalCustomers,
-      totalOrders,
-      revenueGrowth: 12.5,
-      salesGrowth: 8.3,
-    };
+      const months =
+        timeframe === "3months" ? 3 : timeframe === "12months" ? 12 : 6;
+
+      const [stats, topItems, topCustomers, salesTrend] = await Promise.all([
+        dashboardService.getDashboardStats(months),
+        dashboardService.getTopItems(5, months),
+        dashboardService.getTopCustomers(5, months),
+        dashboardService.getSalesTrend(months),
+      ]);
+
+      setDashboardData({
+        stats,
+        topItems,
+        topCustomers,
+        salesTrend,
+      });
+    } catch (err) {
+      console.error("Error fetching dashboard data:", err);
+      setError("Failed to load dashboard data. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const stats = calculateStats();
+  // Load data on component mount and timeframe change
+  useEffect(() => {
+    fetchDashboardData();
+  }, [timeframe]);
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat("en-IN", {
@@ -181,7 +103,15 @@ export default function Dashboard() {
     }).format(amount);
   };
 
-  const StatCard = ({ title, value, icon, growth, color, format }: any) => (
+  const StatCard = ({
+    title,
+    value,
+    icon,
+    growth,
+    color,
+    format,
+    isLoading,
+  }: any) => (
     <Card
       shadow="sm"
       padding="lg"
@@ -197,10 +127,14 @@ export default function Dashboard() {
           <Text size="sm" c="dimmed" fw={500}>
             {title}
           </Text>
-          <Text size="xl" fw={700} c="dark">
-            {format ? format(value) : value?.toLocaleString() || "0"}
-          </Text>
-          {growth !== undefined && (
+          {isLoading ? (
+            <Skeleton height={32} width="80%" />
+          ) : (
+            <Text size="xl" fw={700} c="dark">
+              {format ? format(value) : value?.toLocaleString() || "0"}
+            </Text>
+          )}
+          {growth !== undefined && !isLoading && (
             <Group gap={4}>
               {growth > 0 ? (
                 <IconArrowUp size={16} style={{ color: "#10b981" }} />
@@ -235,104 +169,101 @@ export default function Dashboard() {
     </Card>
   );
 
-  const TopItemsCard = () => {
-    const topItems = dummySalesData.reduce((acc: any, record) => {
-      if (!acc[record.item]) {
-        acc[record.item] = { name: record.item, total: 0, qty: 0 };
-      }
-      acc[record.item].total += record.qty * record.rate;
-      acc[record.item].qty += record.qty;
-      return acc;
-    }, {});
-
-    const sortedItems = Object.values(topItems)
-      .sort((a: any, b: any) => b.total - a.total)
-      .slice(0, 5);
-
-    return (
-      <Card shadow="sm" padding="lg" radius="md" h="100%">
-        <Group justify="space-between" mb="md">
-          <Title
-            order={4}
-            c="dark"
-            style={{ display: "flex", alignItems: "center", gap: "8px" }}
-          >
-            <IconPackage size={20} color="#8b5cf6" />
-            Top Items
-          </Title>
-        </Group>
-        <Stack gap="md">
-          {sortedItems.map((item: any, index) => (
+  const TopItemsCard = () => (
+    <Card shadow="sm" padding="lg" radius="md" h="100%">
+      <Group justify="space-between" mb="md">
+        <Title
+          order={4}
+          c="dark"
+          style={{ display: "flex", alignItems: "center", gap: "8px" }}
+        >
+          <IconPackage size={20} color="#8b5cf6" />
+          Top Items
+        </Title>
+      </Group>
+      <Stack gap="md">
+        {loading ? (
+          Array.from({ length: 5 }).map((_, index) => (
+            <Group key={index} justify="space-between">
+              <Stack gap={4} style={{ flex: 1 }}>
+                <Skeleton height={16} width="70%" />
+                <Skeleton height={12} width="40%" />
+              </Stack>
+              <Skeleton height={16} width="60px" />
+            </Group>
+          ))
+        ) : dashboardData.topItems.length > 0 ? (
+          dashboardData.topItems.map((item, index) => (
             <Group key={index} justify="space-between">
               <Stack gap={4} style={{ flex: 1 }}>
                 <Text size="sm" fw={500} lineClamp={1}>
-                  {item.name}
+                  {item.item_name}
                 </Text>
                 <Text size="xs" c="dimmed">
-                  {item.qty} units
+                  {item.total_quantity.toLocaleString()} units
                 </Text>
               </Stack>
               <Text size="sm" fw={600} c="green">
-                {formatCurrency(item.total)}
+                {formatCurrency(item.total_revenue)}
               </Text>
             </Group>
-          ))}
-        </Stack>
-      </Card>
-    );
-  };
+          ))
+        ) : (
+          <Text size="sm" c="dimmed" ta="center">
+            No sales data available
+          </Text>
+        )}
+      </Stack>
+    </Card>
+  );
 
-  const TopCustomersCard = () => {
-    const topCustomers = dummySalesData.reduce((acc: any, record) => {
-      if (!acc[record.customer_name]) {
-        acc[record.customer_name] = {
-          name: record.customer_name,
-          total: 0,
-          orders: new Set(),
-        };
-      }
-      acc[record.customer_name].total += record.qty * record.rate;
-      acc[record.customer_name].orders.add(record.inv_no);
-      return acc;
-    }, {});
-
-    const sortedCustomers = Object.values(topCustomers)
-      .map((customer: any) => ({ ...customer, orders: customer.orders.size }))
-      .sort((a: any, b: any) => b.total - a.total)
-      .slice(0, 5);
-
-    return (
-      <Card shadow="sm" padding="lg" radius="md" h="100%">
-        <Group justify="space-between" mb="md">
-          <Title
-            order={4}
-            c="dark"
-            style={{ display: "flex", alignItems: "center", gap: "8px" }}
-          >
-            <IconUsers size={20} color="#f59e0b" />
-            Top Customers
-          </Title>
-        </Group>
-        <Stack gap="md">
-          {sortedCustomers.map((customer: any, index) => (
+  const TopCustomersCard = () => (
+    <Card shadow="sm" padding="lg" radius="md" h="100%">
+      <Group justify="space-between" mb="md">
+        <Title
+          order={4}
+          c="dark"
+          style={{ display: "flex", alignItems: "center", gap: "8px" }}
+        >
+          <IconUsers size={20} color="#f59e0b" />
+          Top Customers
+        </Title>
+      </Group>
+      <Stack gap="md">
+        {loading ? (
+          Array.from({ length: 5 }).map((_, index) => (
+            <Group key={index} justify="space-between">
+              <Stack gap={4} style={{ flex: 1 }}>
+                <Skeleton height={16} width="70%" />
+                <Skeleton height={12} width="40%" />
+              </Stack>
+              <Skeleton height={16} width="60px" />
+            </Group>
+          ))
+        ) : dashboardData.topCustomers.length > 0 ? (
+          dashboardData.topCustomers.map((customer, index) => (
             <Group key={index} justify="space-between">
               <Stack gap={4} style={{ flex: 1 }}>
                 <Text size="sm" fw={500} lineClamp={1}>
-                  {customer.name}
+                  {customer.customer_name}
                 </Text>
                 <Text size="xs" c="dimmed">
-                  {customer.orders} orders
+                  {customer.order_count} orders
                 </Text>
               </Stack>
               <Text size="sm" fw={600} c="green">
-                {formatCurrency(customer.total)}
+                {formatCurrency(customer.total_revenue)}
               </Text>
             </Group>
-          ))}
-        </Stack>
-      </Card>
-    );
-  };
+          ))
+        ) : (
+          <Text size="sm" c="dimmed" ta="center">
+            No customer data available
+          </Text>
+        )}
+      </Stack>
+    </Card>
+  );
 
   return (
     <Box
@@ -372,40 +303,59 @@ export default function Dashboard() {
                 leftSection={<IconRefresh size={16} />}
                 variant="light"
                 loading={loading}
+                onClick={fetchDashboardData}
               >
                 Refresh
               </Button>
             </Group>
           </Group>
 
+          {/* Error Alert */}
+          {error && (
+            <Alert
+              icon={<IconAlertCircle size={16} />}
+              color="red"
+              variant="filled"
+              onClose={() => setError(null)}
+              withCloseButton
+            >
+              {error}
+            </Alert>
+          )}
+
           {/* Stats Overview */}
           <SimpleGrid cols={{ base: 2, md: 4 }} spacing="md">
             <StatCard
               title="Total Sales"
-              value={stats.totalSales}
+              value={dashboardData.stats?.total_sales || 0}
               icon={<IconCurrencyRupee size={24} />}
-              growth={stats.revenueGrowth}
               color="green"
               format={formatCurrency}
+              isLoading={loading}
             />
             <StatCard
               title="Items Sold"
-              value={chartData.reduce((sum, item) => sum + item.quantity, 0)}
+              value={dashboardData.salesTrend.reduce(
+                (sum, item) => sum + item.quantity,
+                0
+              )}
               icon={<IconPackage size={24} />}
-              growth={stats.salesGrowth}
               color="blue"
+              isLoading={loading}
             />
             <StatCard
               title="Customers"
-              value={stats.totalCustomers}
+              value={dashboardData.stats?.total_customers || 0}
               icon={<IconUsers size={24} />}
               color="orange"
+              isLoading={loading}
             />
             <StatCard
               title="Orders"
-              value={stats.totalOrders}
+              value={dashboardData.stats?.total_orders || 0}
               icon={<IconReceipt size={24} />}
               color="grape"
+              isLoading={loading}
             />
           </SimpleGrid>
 
@@ -431,45 +381,64 @@ export default function Dashboard() {
                     </Title>
                   </Group>
                   <Box h={300}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={chartData}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                        <XAxis dataKey="month" stroke="#64748b" fontSize={12} />
-                        <YAxis
-                          stroke="#64748b"
-                          fontSize={12}
-                          tickFormatter={(value) =>
-                            `₹${(value / 1000).toFixed(0)}k`
-                          }
-                        />
-                        <Tooltip
-                          formatter={(value, name) => [
-                            name === "sales"
-                              ? formatCurrency(Number(value))
-                              : value,
-                            name === "sales"
-                              ? "Sales"
-                              : name === "quantity"
-                              ? "Quantity"
-                              : "Orders",
-                          ]}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="sales"
-                          stroke="#8b5cf6"
-                          strokeWidth={3}
-                          dot={{ fill: "#8b5cf6", strokeWidth: 2, r: 4 }}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="quantity"
-                          stroke="#10b981"
-                          strokeWidth={2}
-                          dot={{ fill: "#10b981", strokeWidth: 2, r: 3 }}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
+                    {loading ? (
+                      <Stack gap="md" justify="center" h="100%">
+                        <Skeleton height={250} />
+                      </Stack>
+                    ) : dashboardData.salesTrend.length > 0 ? (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={dashboardData.salesTrend}>
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke="#e2e8f0"
+                          />
+                          <XAxis
+                            dataKey="month"
+                            stroke="#64748b"
+                            fontSize={12}
+                          />
+                          <YAxis
+                            stroke="#64748b"
+                            fontSize={12}
+                            tickFormatter={(value) =>
+                              `₹${(value / 1000).toFixed(0)}k`
+                            }
+                          />
+                          <Tooltip
+                            formatter={(value, name) => [
+                              name === "sales"
+                                ? formatCurrency(Number(value))
+                                : value,
+                              name === "sales"
+                                ? "Sales"
+                                : name === "quantity"
+                                ? "Quantity"
+                                : "Orders",
+                            ]}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="sales"
+                            stroke="#8b5cf6"
+                            strokeWidth={3}
+                            dot={{ fill: "#8b5cf6", strokeWidth: 2, r: 4 }}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="quantity"
+                            stroke="#10b981"
+                            strokeWidth={2}
+                            dot={{ fill: "#10b981", strokeWidth: 2, r: 3 }}
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <Stack justify="center" align="center" h="100%">
+                        <Text size="sm" c="dimmed">
+                          No sales data available for the selected period
+                        </Text>
+                      </Stack>
+                    )}
                   </Box>
                 </Card>
               </Stack>
@@ -483,54 +452,6 @@ export default function Dashboard() {
               </Stack>
             </Grid.Col>
           </Grid>
-
-          {/* Recent Activity - Full Width */}
-          <Card shadow="sm" padding="lg" radius="md">
-            <Group justify="space-between" mb="md">
-              <Title order={4} c="dark">
-                Recent Activity
-              </Title>
-              <Button variant="subtle" size="sm">
-                View All
-              </Button>
-            </Group>
-            <Stack gap="xs">
-              {dummySalesData.slice(0, 5).map((record, index) => (
-                <Group
-                  key={index}
-                  justify="space-between"
-                  p="sm"
-                  style={{
-                    borderRadius: "8px",
-                    backgroundColor:
-                      index % 2 === 0 ? "#f8fafc" : "transparent",
-                  }}
-                >
-                  <Group>
-                    <Text size="sm" fw={500}>
-                      {record.inv_no}
-                    </Text>
-                    <Text size="sm" c="dimmed">
-                      •
-                    </Text>
-                    <Text size="sm">{record.customer_name}</Text>
-                    <Text size="sm" c="dimmed">
-                      •
-                    </Text>
-                    <Text size="sm">{record.item}</Text>
-                  </Group>
-                  <Group gap="md">
-                    <Text size="sm" c="dimmed">
-                      {new Date(record.date).toLocaleDateString()}
-                    </Text>
-                    <Badge color="green" variant="light">
-                      {formatCurrency(record.qty * record.rate)}
-                    </Badge>
-                  </Group>
-                </Group>
-              ))}
-            </Stack>
-          </Card>
         </Stack>
       </Container>
     </Box>
