@@ -12,19 +12,19 @@ class Command(BaseCommand):
         parser.add_argument(
             '--company',
             type=str,
-            default='Sales Forecast Company',
+            default='Pankaj Fasterner private Limited',
             help='Name of the initial company'
         )
         parser.add_argument(
             '--username',
             type=str,
-            default='admin@company.com',
+            default='admin@pankajsteel.com',
             help='Admin username/email'
         )
         parser.add_argument(
             '--password',
             type=str,
-            default='admin123',
+            default='admin@123',
             help='Admin password'
         )
         parser.add_argument(
