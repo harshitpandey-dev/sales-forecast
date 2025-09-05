@@ -118,13 +118,13 @@ export default function Login() {
         </Text> */}
 
         {/* Demo credentials */}
-        <Alert color="blue" variant="light" mt="lg">
+        {/* <Alert color="blue" variant="light" mt="lg">
           <Text size="sm" fw={500} mb="xs">
             Demo Credentials:
           </Text>
           <Text size="sm">Email: test@example.com</Text>
           <Text size="sm">Password: password</Text>
-        </Alert>
+        </Alert> */}
       </Stack>
     </AuthLayout>
   );
