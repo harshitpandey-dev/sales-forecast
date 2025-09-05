@@ -8,6 +8,9 @@ from . import views
 router = DefaultRouter()
 
 urlpatterns = [
+    # Health check endpoint (no authentication required)
+    path('health/', views.health_check, name='health-check'),
+    
     # Authentication endpoints
     path('auth/register/', views.UserRegistrationView.as_view(), name='user-register'),
     path('auth/login/', views.UserLoginView.as_view(), name='user-login'),

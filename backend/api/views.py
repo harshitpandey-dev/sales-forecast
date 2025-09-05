@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import authenticate
 from django.db.models import Q, Sum, Count
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from datetime import datetime, timedelta
 import logging
@@ -25,6 +25,17 @@ from .services.excel_service import ExcelService
 from .services.excel_service import ExcelService
 
 logger = logging.getLogger(__name__)
+
+# Health Check View (for Docker health checks and load balancers)
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
+def health_check(request):
+    """Health check endpoint for monitoring and load balancing"""
+    return JsonResponse({
+        'status': 'healthy',
+        'timestamp': timezone.now().isoformat(),
+        'version': '1.0.0'
+    })
 
 
 # Authentication Views

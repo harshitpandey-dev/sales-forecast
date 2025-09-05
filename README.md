@@ -1,52 +1,64 @@
-## Sales Forecasting Platform MVP
+# Sales Forecasting Platform
 
-This is a complete Sales Forecasting Platform built with Django backend and React frontend using Mantine UI components, fully containerized with Docker.
+A comprehensive sales forecasting platform with AI-powered predictions, built with Django REST Framework and React TypeScript.
 
-## Features
+## 🚀 Features
 
-### Backend (Django)
+### Backend (Django REST Framework)
 
 - **Multi-tenant Architecture**: Company-based data isolation
 - **JWT Authentication**: Secure token-based authentication
 - **Excel Processing**: Upload and parse sales data from Excel files
 - **AI Forecasting**: Linear regression-based sales forecasting using scikit-learn
-- **RESTful API**: Complete REST API for all operations
-- **Admin Interface**: Django admin for data management
+- **RESTful API**: Paginated REST API with 100 records per page
+- **Audit Logging**: Complete upload and error tracking
+- **Performance Optimized**: Database indexes for optimal query performance
 
-### Frontend (React + Mantine)
+### Frontend (React TypeScript + Mantine UI)
 
-- **Modern UI**: Clean, professional interface using Mantine components
-- **Responsive Design**: Works on desktop and mobile devices
-- **Interactive Dashboard**: Real-time statistics and charts
-- **File Upload**: Drag-and-drop Excel file uploads
-- **Forecast Management**: Generate, view, and edit forecasts
-- **Data Visualization**: Charts and graphs using Recharts
+- **Modern Dashboard**: Interactive analytics with time filtering (3M/6M/12M)
+- **Responsive Design**: Works seamlessly on desktop and mobile
+- **Real-time Statistics**: Live data visualization with charts
+- **File Upload Interface**: Drag-and-drop Excel file uploads with progress tracking
+- **Forecast Management**: Generate, view, and edit AI predictions
+- **Professional UI**: Clean interface using Mantine component library
 
-## Architecture
+### Key Capabilities
+
+- **Time-based Analytics**: Filter dashboard data by 3, 6, or 12 months
+- **Top Items & Customers**: Dynamic ranking based on sales performance
+- **Sales Trend Analysis**: Visual charts showing sales patterns over time
+- **Error Handling**: Comprehensive error logging and user feedback
+- **Data Validation**: Robust validation for uploaded sales data
+
+## 🏗️ Architecture
 
 ```
 sales-forecast-platform/
-├── backend/                 # Django backend
-│   ├── salesforecast/      # Django project
-│   ├── api/                # Main API app
+├── backend/                 # Django REST API
+│   ├── api/                # Main application with models, views, services
+│   ├── salesforecast/      # Django project settings
 │   ├── requirements.txt    # Python dependencies
-│   └── Dockerfile         # Backend Docker configuration
-├── frontend/               # React frontend
-│   ├── src/               # Source code
-│   ├── public/            # Static assets
-│   ├── package.json       # Node dependencies
-│   └── Dockerfile         # Frontend Docker configuration
-└── docker-compose.yml     # Docker orchestration
+│   └── Dockerfile         # Backend container configuration
+├── frontend/               # React TypeScript application
+│   ├── src/               # Source code with components, pages, services
+│   ├── public/            # Static assets and PWA configuration
+│   ├── package.json       # Node.js dependencies
+│   └── Dockerfile         # Frontend container configuration
+├── compose.yaml           # Docker Compose orchestration
+├── .env.example          # Environment variables template
+├── DEPLOYMENT.md         # Detailed deployment guide
+└── README.md             # This file
 ```
 
-## Quick Start
+## 🚀 Quick Start
 
 ### Prerequisites
 
 - Docker and Docker Compose
-- PostgreSQL database running on host machine
+- PostgreSQL database (local or hosted)
 
-### 1. Database Setup
+### 1. Environment Setup
 
 Create a PostgreSQL database:
 
