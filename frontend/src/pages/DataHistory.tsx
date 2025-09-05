@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import {
-  Container,
   Title,
   Text,
   Button,
@@ -71,9 +70,37 @@ type SortField =
 type SortDirection = "asc" | "desc";
 
 export default function DataHistoryPage() {
+  useEffect(() => {
+    const spinKeyframes = `
+      @keyframes spin {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+    `;
+
+    const styleElement = document.createElement("style");
+    styleElement.textContent =
+      spinKeyframes +
+      `
+      .animate-spin {
+        animation: spin 1s linear infinite;
+      }
+    `;
+    document.head.appendChild(styleElement);
+
+    return () => {
+      document.head.removeChild(styleElement);
+    };
+  }, []);
+
   const [records, setRecords] = useState<SalesRecord[]>([]);
   const [filteredRecords, setFilteredRecords] = useState<SalesRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [activePage, setActivePage] = useState(1);
   const [recordsPerPage] = useState(15);
   const [sortField, setSortField] = useState<SortField>("date");
@@ -105,7 +132,7 @@ export default function DataHistoryPage() {
     dateRange: { start: null, end: null },
   });
 
-  const [debouncedSearch] = useDebouncedValue(filters.search, 300);
+  const [debouncedSearch] = useDebouncedValue(filters.search, 800);
 
   const [uniqueCustomers, setUniqueCustomers] = useState<string[]>([]);
   const [uniqueItems, setUniqueItems] = useState<string[]>([]);
@@ -183,84 +210,108 @@ export default function DataHistoryPage() {
   useEffect(() => {
     if (!records || records.length === 0) {
       setFilteredRecords([]);
+      setSearchLoading(false);
       return;
     }
 
-    let filtered = records.filter((record) => {
-      // Text search
-      if (debouncedSearch) {
-        const searchLower = debouncedSearch.toLowerCase();
-        const searchableFields = [
-          record.inv_no || "",
-          record.customer?.customer_name || "",
-          record.item?.item_name || "",
-          record.date || "",
-        ].some((field) => field.toString().toLowerCase().includes(searchLower));
+    const filterAndSort = () => {
+      setSearchLoading(true);
 
-        if (!searchableFields) return false;
-      }
+      // Use requestAnimationFrame for better performance
+      requestAnimationFrame(() => {
+        try {
+          let filtered = records.filter((record) => {
+            // Text search
+            if (debouncedSearch) {
+              const searchLower = debouncedSearch.toLowerCase();
+              const searchableFields = [
+                record.inv_no || "",
+                record.customer?.customer_name || "",
+                record.item?.item_name || "",
+                record.date || "",
+              ].some((field) =>
+                field.toString().toLowerCase().includes(searchLower)
+              );
 
-      // Customer filter
-      if (
-        filters.customer !== "all" &&
-        record.customer?.customer_name !== filters.customer
-      ) {
-        return false;
-      }
+              if (!searchableFields) return false;
+            }
 
-      // Item filter
-      if (filters.item !== "all" && record.item?.item_name !== filters.item) {
-        return false;
-      }
+            // Customer filter
+            if (
+              filters.customer !== "all" &&
+              record.customer?.customer_name !== filters.customer
+            ) {
+              return false;
+            }
 
-      // Date range filter
-      if (filters.dateRange.start || filters.dateRange.end) {
-        const recordDate = new Date(record.date);
-        if (filters.dateRange.start && recordDate < filters.dateRange.start) {
-          return false;
+            // Item filter
+            if (
+              filters.item !== "all" &&
+              record.item?.item_name !== filters.item
+            ) {
+              return false;
+            }
+
+            // Date range filter
+            if (filters.dateRange.start || filters.dateRange.end) {
+              const recordDate = new Date(record.date);
+              if (
+                filters.dateRange.start &&
+                recordDate < filters.dateRange.start
+              ) {
+                return false;
+              }
+              if (filters.dateRange.end && recordDate > filters.dateRange.end) {
+                return false;
+              }
+            }
+
+            return true;
+          });
+
+          // Sort
+          filtered = filtered.sort((a, b) => {
+            let aValue: any, bValue: any;
+
+            switch (sortField) {
+              case "customer_name":
+                aValue = a.customer.customer_name;
+                bValue = b.customer.customer_name;
+                break;
+              case "item_name":
+                aValue = a.item.item_name;
+                bValue = b.item.item_name;
+                break;
+              case "date":
+                aValue = new Date(a.date).getTime();
+                bValue = new Date(b.date).getTime();
+                break;
+              default:
+                aValue = a[sortField as keyof SalesRecord];
+                bValue = b[sortField as keyof SalesRecord];
+            }
+
+            if (typeof aValue === "string" && typeof bValue === "string") {
+              aValue = aValue.toLowerCase();
+              bValue = bValue.toLowerCase();
+            }
+
+            if (aValue < bValue) return sortDirection === "asc" ? -1 : 1;
+            if (aValue > bValue) return sortDirection === "asc" ? 1 : -1;
+            return 0;
+          });
+
+          setFilteredRecords(filtered);
+          setActivePage(1);
+          setSearchLoading(false);
+        } catch (error) {
+          console.error("Error filtering records:", error);
+          setSearchLoading(false);
         }
-        if (filters.dateRange.end && recordDate > filters.dateRange.end) {
-          return false;
-        }
-      }
+      });
+    };
 
-      return true;
-    });
-
-    // Sort
-    filtered = filtered.sort((a, b) => {
-      let aValue: any, bValue: any;
-
-      switch (sortField) {
-        case "customer_name":
-          aValue = a.customer.customer_name;
-          bValue = b.customer.customer_name;
-          break;
-        case "item_name":
-          aValue = a.item.item_name;
-          bValue = b.item.item_name;
-          break;
-        case "date":
-          aValue = new Date(a.date).getTime();
-          bValue = new Date(b.date).getTime();
-          break;
-        default:
-          aValue = a[sortField as keyof SalesRecord];
-          bValue = b[sortField as keyof SalesRecord];
-      }
-
-      if (typeof aValue === "string" && typeof bValue === "string") {
-        aValue = aValue.toLowerCase();
-        bValue = bValue.toLowerCase();
-      }
-
-      if (aValue < bValue) return sortDirection === "asc" ? -1 : 1;
-      if (aValue > bValue) return sortDirection === "asc" ? 1 : -1;
-      return 0;
-    });
-
-    setFilteredRecords(filtered);
-    setActivePage(1);
+    filterAndSort();
   }, [records, debouncedSearch, filters, sortField, sortDirection]);
 
   const handlePageChange = (page: number) => {
@@ -278,9 +329,29 @@ export default function DataHistoryPage() {
 
       // Send all edited records to backend
       for (const [recordId, changes] of Object.entries(editedRecords)) {
+        // Get the original record to include required fields
+        const originalRecord = records.find((r) => r.id === Number(recordId));
+        if (!originalRecord) continue;
+
+        // Merge changes with original record to ensure all required fields are present
+        const qty =
+          changes.qty !== undefined ? changes.qty : originalRecord.qty;
+        const rate =
+          changes.rate !== undefined ? changes.rate : originalRecord.rate;
+        const total_value = Math.round(qty * rate * 100) / 100; // Round to 2 decimal places
+
+        const updateData = {
+          date: originalRecord.date,
+          inv_no: originalRecord.inv_no,
+          qty: qty,
+          unit: changes.unit !== undefined ? changes.unit : originalRecord.unit,
+          rate: rate,
+          total_value: total_value,
+        };
+
         await dataHistoryService.updateHistoricalSales(
           Number(recordId),
-          changes
+          updateData
         );
       }
 
@@ -327,21 +398,62 @@ export default function DataHistoryPage() {
   };
 
   const handleCellDoubleClick = (record: SalesRecord, field: string) => {
-    // Disable invoice editing for now
     if (!["qty", "unit", "rate"].includes(field)) return;
 
     setEditingCell({ recordId: record.id, field });
   };
 
   const handleCellChange = (recordId: number, field: string, value: any) => {
-    setEditedRecords((prev) => ({
-      ...prev,
-      [recordId]: {
-        ...prev[recordId],
-        [field]: value,
-      },
-    }));
-    setHasUnsavedChanges(true);
+    // Get the original record to compare values
+    const originalRecord = records.find((r) => r.id === recordId);
+    if (!originalRecord) return;
+
+    // Get the original value based on field
+    let originalValue: any;
+    switch (field) {
+      case "qty":
+        originalValue = originalRecord.qty;
+        break;
+      case "unit":
+        originalValue = originalRecord.unit;
+        break;
+      case "rate":
+        originalValue = originalRecord.rate;
+        break;
+      default:
+        originalValue = "";
+    }
+
+    // Check if the value actually changed
+    const hasChanged = value !== originalValue;
+
+    setEditedRecords((prev) => {
+      const newEditedRecords = { ...prev };
+
+      if (hasChanged) {
+        // Value changed, add to edited records
+        newEditedRecords[recordId] = {
+          ...newEditedRecords[recordId],
+          [field]: value,
+        };
+      } else {
+        // Value reverted to original, remove from edited records
+        if (newEditedRecords[recordId]) {
+          delete newEditedRecords[recordId][field as keyof SalesRecord];
+
+          // If no more fields are edited for this record, remove the record entirely
+          if (Object.keys(newEditedRecords[recordId]).length === 0) {
+            delete newEditedRecords[recordId];
+          }
+        }
+      }
+
+      // Update hasUnsavedChanges based on the new state
+      const hasChanges = Object.keys(newEditedRecords).length > 0;
+      setHasUnsavedChanges(hasChanges);
+
+      return newEditedRecords;
+    });
   };
 
   const handleDelete = (id: number) => {
@@ -392,6 +504,7 @@ export default function DataHistoryPage() {
       item: "all",
       dateRange: { start: null, end: null },
     });
+    setFilterOpened(false);
   };
 
   const getDisplayValue = (
@@ -457,25 +570,36 @@ export default function DataHistoryPage() {
             {/* Filter Button */}
             <Popover
               opened={filterOpened}
-              onClose={() => setFilterOpened(false)}
+              onChange={setFilterOpened}
               position="bottom-end"
               width={400}
               shadow="md"
+              withArrow
             >
               <Popover.Target>
                 <Button
                   variant="outline"
                   leftSection={<IconFilter size={16} />}
-                  onClick={() => setFilterOpened(!filterOpened)}
+                  onClick={() => setFilterOpened((prev) => !prev)}
                 >
                   Filters
                 </Button>
               </Popover.Target>
               <Popover.Dropdown>
                 <Stack gap="md">
-                  <Text fw={500} size="sm">
-                    Filters
-                  </Text>
+                  <Group justify="space-between" align="center">
+                    <Text fw={500} size="sm">
+                      Filters
+                    </Text>
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      onClick={() => setFilterOpened(false)}
+                      size="sm"
+                    >
+                      <IconX size={14} />
+                    </ActionIcon>
+                  </Group>
 
                   <Select
                     label="Customer"
@@ -570,14 +694,23 @@ export default function DataHistoryPage() {
         <Group justify="space-between">
           <TextInput
             placeholder="Search records..."
-            leftSection={<IconSearch size={16} />}
+            leftSection={
+              searchLoading ? (
+                <IconRefresh size={16} className="animate-spin" />
+              ) : (
+                <IconSearch size={16} />
+              )
+            }
             value={filters.search}
-            onChange={(event) =>
+            onChange={(event) => {
+              console.log(event);
+              const value = event?.target?.value || "";
+              setSearchLoading(true);
               setFilters((prev) => ({
                 ...prev,
-                search: event.currentTarget.value,
-              }))
-            }
+                search: value,
+              }));
+            }}
             style={{ flex: 1, maxWidth: 400 }}
           />
 
@@ -597,10 +730,26 @@ export default function DataHistoryPage() {
           shadow="sm"
           padding="lg"
           radius="md"
-          style={{ flex: 1, overflow: "hidden" }}
+          style={{ flex: 1, overflow: "hidden", position: "relative" }}
         >
+          {searchLoading && (
+            <LoadingOverlay
+              visible={true}
+              overlayProps={{ opacity: 0.1, blur: 1 }}
+              loaderProps={{ size: "sm" }}
+            />
+          )}
           <Stack gap="md" style={{ height: "100%" }}>
-            <Text fw={500}>{filteredRecords.length} records found</Text>
+            <Group justify="space-between" align="center">
+              <Text fw={500}>
+                {searchLoading
+                  ? "Searching..."
+                  : `${filteredRecords.length} records found`}
+              </Text>
+              {searchLoading && (
+                <IconRefresh size={16} className="animate-spin" />
+              )}
+            </Group>
 
             <ScrollArea style={{ flex: 1 }}>
               <Table striped highlightOnHover style={{ width: "100%" }}>
@@ -726,13 +875,18 @@ export default function DataHistoryPage() {
                               handleCellChange(
                                 record.id,
                                 "qty",
-                                Number(value) || 0
+                                Math.floor(Number(value)) || 0 // Force whole numbers
                               )
                             }
                             onBlur={() => setEditingCell(null)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter") setEditingCell(null);
                             }}
+                            decimalScale={0}
+                            allowDecimal={false}
+                            allowNegative={false}
+                            min={0}
+                            step={1}
                             autoFocus
                             size="xs"
                           />
@@ -798,7 +952,9 @@ export default function DataHistoryPage() {
                             onKeyDown={(e) => {
                               if (e.key === "Enter") setEditingCell(null);
                             }}
-                            decimalScale={2}
+                            decimalScale={4}
+                            fixedDecimalScale={false}
+                            allowNegative={false}
                             autoFocus
                             size="xs"
                           />
