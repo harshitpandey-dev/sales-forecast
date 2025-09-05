@@ -26,6 +26,7 @@ urlpatterns = [
     path('forecast/generate/', views.GenerateForecastView.as_view(), name='generate-forecast'),
     path('forecast/results/', views.ForecastResultsView.as_view(), name='forecast-results'),
     path('forecast/results/<int:pk>/', views.ForecastResultUpdateView.as_view(), name='forecast-result-detail'),
+    path('forecast/summary/', views.ForecastSummaryView.as_view(), name='forecast-summary'),
     path('forecast/download/', views.download_forecasts, name='download-forecasts'),
     
     # Master data endpoints

@@ -154,25 +154,52 @@ class HistoricalSalesCreateSerializer(serializers.Serializer):
 class ForecastResultSerializer(serializers.ModelSerializer):
     item_name = serializers.CharField(source='item.item_name', read_only=True)
     customer_name = serializers.CharField(source='customer.customer_name', read_only=True)
+    final_quantity = serializers.SerializerMethodField()
+    final_value = serializers.SerializerMethodField()
+    edited_by_username = serializers.CharField(source='edited_by.username', read_only=True)
 
     class Meta:
         model = ForecastResult
         fields = [
             'id', 'item_name', 'customer_name', 'forecast_month',
-            'predicted_quantity', 'predicted_value', 'is_edited_by_user',
-            'created_at', 'updated_at'
+            'predicted_quantity', 'predicted_value',
+            'edited_quantity', 'edited_value', 'final_quantity', 'final_value',
+            'is_edited_by_user', 'edited_by_username',
+            'generation_month', 'generation_batch_id', 'history_months_used',
+            'rate_reference_date', 'created_at', 'updated_at'
         ]
+        read_only_fields = [
+            'predicted_quantity', 'predicted_value', 'generation_month',
+            'generation_batch_id', 'history_months_used', 'rate_reference_date'
+        ]
+    
+    def get_final_quantity(self, obj):
+        return obj.final_quantity
+    
+    def get_final_value(self, obj):
+        return obj.final_value
 
     def update(self, instance, validated_data):
-        # Mark as edited by user when updated
-        validated_data['is_edited_by_user'] = True
+        # Only allow updating edit fields
+        allowed_fields = ['edited_quantity', 'edited_value']
+        
+        # Check if any editable fields are being updated
+        has_edits = any(field in validated_data for field in allowed_fields)
+        
+        if has_edits:
+            validated_data['is_edited_by_user'] = True
+            validated_data['edited_by'] = self.context['request'].user
+            
         return super().update(instance, validated_data)
 
 
 class ForecastGenerationSerializer(serializers.Serializer):
     """Serializer for forecast generation request"""
     months_to_forecast = serializers.IntegerField(default=3, min_value=1, max_value=12)
+    run_month = serializers.DateField(required=False, help_text="Optional: Month to use as generation month (YYYY-MM-DD)")
 
     def validate(self, data):
-        # Add any validation logic here
+        # Ensure run_month is first day of month if provided
+        if 'run_month' in data and data['run_month']:
+            data['run_month'] = data['run_month'].replace(day=1)
         return data

@@ -1,487 +1,407 @@
 import apiUtils from "../utils/api.util";
 
-// Types for Forecast Service
-export interface ForecastData {
+export interface ForecastResult {
   id: number;
-  productName: string;
-  category: string;
-  region: string;
-  date: string;
-  actualSales: number;
-  forecastedSales: number;
-  accuracy?: number;
-  confidence?: number;
-  trend?: "increasing" | "decreasing" | "stable";
-  seasonality?: "high" | "medium" | "low";
-  metadata?: Record<string, any>;
-  createdAt: string;
-  updatedAt: string;
+  item_name: string;
+  customer_name: string;
+  forecast_month: string; // Date string in YYYY-MM-DD format
+  predicted_quantity: number;
+  predicted_value: number;
+  edited_quantity?: number | null;
+  edited_value?: number | null;
+  final_quantity: number;
+  final_value: number;
+  is_edited_by_user: boolean;
+  edited_by_username?: string | null;
+  generation_month: string;
+  generation_batch_id: string;
+  history_months_used: number;
+  rate_reference_date?: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
-export interface ForecastRequest {
-  uploadId?: number;
-  products?: string[];
-  regions?: string[];
-  categories?: string[];
-  dateRange?: {
-    start: string;
-    end: string;
-  };
-  forecastHorizon?: number; // Number of periods to forecast
-  model?: "arima" | "linear_regression" | "prophet" | "auto";
-  includeSeasonality?: boolean;
-  confidenceLevel?: number; // 0.8, 0.9, 0.95, 0.99
+export interface ForecastGenerationRequest {
+  months_to_forecast?: number; // Default: 3
+  run_month?: string; // Optional date string YYYY-MM-DD, defaults to current month
 }
 
-export interface ForecastResponse {
-  jobId: string;
-  status: "pending" | "processing" | "completed" | "failed";
+export interface ForecastGenerationResponse {
+  success: boolean;
   message: string;
-  forecasts?: ForecastData[];
-  metadata?: {
-    totalRecords: number;
-    accuracy: number;
-    model: string;
-    processingTime: number;
-    errors?: string[];
-    warnings?: string[];
-  };
+  forecasts_created: number;
+  regression_forecasts: number;
+  cold_start_forecasts: number;
+  total_combinations: number;
+  generation_batch_id: string;
+  generation_month: string;
 }
 
-export interface ForecastJob {
-  id: string;
-  status: "pending" | "processing" | "completed" | "failed";
-  progress: number; // 0-100
-  startedAt: string;
-  completedAt?: string;
-  errorMessage?: string;
-  metadata?: Record<string, any>;
+export interface ForecastSummary {
+  total_forecasts: number;
+  regression_forecasts: number;
+  cold_start_forecasts: number;
+  edited_forecasts: number;
+  total_predicted_quantity: number;
+  total_predicted_value: number;
+  unique_items: number;
+  unique_customers: number;
 }
 
 export interface ForecastFilters {
-  productName?: string;
-  category?: string;
-  region?: string;
-  dateRange?: {
-    start: string;
-    end: string;
-  };
-  accuracy?: {
-    min: number;
-    max: number;
-  };
-  confidence?: {
-    min: number;
-    max: number;
-  };
-  trend?: "increasing" | "decreasing" | "stable";
-  seasonality?: "high" | "medium" | "low";
+  batch_id?: string;
+  generation_month?: string;
+  edit_status?: "edited" | "original";
+  item_name?: string;
+  customer_name?: string;
+  forecast_month?: string;
 }
 
-export interface ForecastExportOptions {
-  format: "xlsx" | "csv" | "json";
-  includeMetadata?: boolean;
-  includeCharts?: boolean;
-  filters?: ForecastFilters;
+export interface HistoricalSales {
+  id: number;
+  date: string;
+  inv_no?: string | null;
+  item: {
+    item_name: string;
+  };
+  customer: {
+    customer_name: string;
+  };
+  qty: number;
+  unit: string;
+  rate: number;
+  total_value: number;
+  created_at: string;
 }
 
-export interface ForecastMetrics {
-  totalForecasts: number;
-  averageAccuracy: number;
-  accuracyDistribution: {
-    high: number; // >90%
-    medium: number; // 70-90%
-    low: number; // <70%
-  };
-  trendsDistribution: {
-    increasing: number;
-    decreasing: number;
-    stable: number;
-  };
-  topPerformingProducts: {
-    productName: string;
-    accuracy: number;
-  }[];
-  topPerformingRegions: {
-    region: string;
-    accuracy: number;
-  }[];
+// Analytics types for aggregated data
+export interface ItemForecastAnalytics {
+  item_name: string;
+  total_predicted_quantity: number;
+  total_predicted_value: number;
+  forecast_count: number;
+  customers: string[];
+}
+
+export interface CustomerForecastAnalytics {
+  customer_name: string;
+  total_predicted_value: number;
+  total_predicted_quantity: number;
+  forecast_count: number;
+  items: string[];
+}
+
+export interface HistoricalVsForecastData {
+  item_name: string;
+  customer_name: string;
+  historical_data: Array<{
+    month: string;
+    quantity: number;
+    value: number;
+  }>;
+  forecast_data: Array<{
+    month: string;
+    quantity: number;
+    value: number;
+    is_edited: boolean;
+  }>;
 }
 
 class ForecastService {
   /**
-   * Generate forecasts
+   * Generate new forecasts
    */
-  async generateForecast(request: ForecastRequest): Promise<ForecastResponse> {
+  async generateForecasts(
+    request: ForecastGenerationRequest
+  ): Promise<ForecastGenerationResponse> {
     try {
-      const response = await apiUtils.post<ForecastResponse>(
-        "/api/forecasts/generate/",
+      const response = await apiUtils.post<ForecastGenerationResponse>(
+        "/forecast/generate/",
         request
       );
-
       return response.data || (response as any);
     } catch (error: any) {
-      console.error("Generate forecast error:", error);
-
+      console.error("Generate forecasts error:", error);
       const errorMessage =
         error.response?.data?.message ||
         error.response?.data?.error ||
-        "Failed to generate forecast.";
-
+        "Failed to generate forecasts.";
       throw new Error(errorMessage);
     }
   }
 
   /**
-   * Get forecast job status
+   * Get forecast results with optional filters
    */
-  async getForecastJobStatus(jobId: string): Promise<ForecastJob> {
-    try {
-      const response = await apiUtils.get<ForecastJob>(
-        `/api/forecasts/jobs/${jobId}/`
-      );
-
-      return response.data || (response as any);
-    } catch (error: any) {
-      console.error("Get forecast job status error:", error);
-
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to get forecast job status.";
-
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Get all forecasts with pagination and filters
-   */
-  async getForecasts(
-    page: number = 1,
-    pageSize: number = 20,
+  async getForecastResults(
     filters?: ForecastFilters
-  ): Promise<{
-    forecasts: ForecastData[];
-    total: number;
-    page: number;
-    pageSize: number;
-    totalPages: number;
-  }> {
-    try {
-      const params = new URLSearchParams({
-        page: page.toString(),
-        page_size: pageSize.toString(),
-      });
-
-      // Add filters to params
-      if (filters) {
-        if (filters.productName) {
-          params.append("product_name", filters.productName);
-        }
-        if (filters.category) {
-          params.append("category", filters.category);
-        }
-        if (filters.region) {
-          params.append("region", filters.region);
-        }
-        if (filters.dateRange) {
-          params.append("date_start", filters.dateRange.start);
-          params.append("date_end", filters.dateRange.end);
-        }
-        if (filters.accuracy) {
-          params.append("accuracy_min", filters.accuracy.min.toString());
-          params.append("accuracy_max", filters.accuracy.max.toString());
-        }
-        if (filters.confidence) {
-          params.append("confidence_min", filters.confidence.min.toString());
-          params.append("confidence_max", filters.confidence.max.toString());
-        }
-        if (filters.trend) {
-          params.append("trend", filters.trend);
-        }
-        if (filters.seasonality) {
-          params.append("seasonality", filters.seasonality);
-        }
-      }
-
-      const response = await apiUtils.get(
-        `/api/forecasts/?${params.toString()}`
-      );
-
-      const result = response.data || (response as any);
-
-      return {
-        forecasts: result.results || result.forecasts || [],
-        total: result.count || result.total || 0,
-        page: page,
-        pageSize: pageSize,
-        totalPages: Math.ceil((result.count || result.total || 0) / pageSize),
-      };
-    } catch (error: any) {
-      console.error("Get forecasts error:", error);
-
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to fetch forecasts.";
-
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Get forecast by ID
-   */
-  async getForecastById(id: number): Promise<ForecastData> {
-    try {
-      const response = await apiUtils.get<ForecastData>(
-        `/api/forecasts/${id}/`
-      );
-
-      return response.data || (response as any);
-    } catch (error: any) {
-      console.error("Get forecast by ID error:", error);
-
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to fetch forecast.";
-
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Update forecast
-   */
-  async updateForecast(
-    id: number,
-    data: Partial<ForecastData>
-  ): Promise<ForecastData> {
-    try {
-      const response = await apiUtils.patch<ForecastData>(
-        `/api/forecasts/${id}/`,
-        data
-      );
-
-      return response.data || (response as any);
-    } catch (error: any) {
-      console.error("Update forecast error:", error);
-
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to update forecast.";
-
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Delete forecast
-   */
-  async deleteForecast(id: number): Promise<void> {
-    try {
-      await apiUtils.delete(`/api/forecasts/${id}/`);
-    } catch (error: any) {
-      console.error("Delete forecast error:", error);
-
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to delete forecast.";
-
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Bulk delete forecasts
-   */
-  async bulkDeleteForecasts(ids: number[]): Promise<void> {
-    try {
-      await apiUtils.post("/api/forecasts/bulk-delete/", { ids });
-    } catch (error: any) {
-      console.error("Bulk delete forecasts error:", error);
-
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to delete forecasts.";
-
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Export forecasts
-   */
-  async exportForecasts(options: ForecastExportOptions): Promise<Blob> {
-    try {
-      const params = new URLSearchParams({
-        format: options.format,
-        include_metadata: (options.includeMetadata || false).toString(),
-        include_charts: (options.includeCharts || false).toString(),
-      });
-
-      // Add filters to params
-      if (options.filters) {
-        if (options.filters.productName) {
-          params.append("product_name", options.filters.productName);
-        }
-        if (options.filters.category) {
-          params.append("category", options.filters.category);
-        }
-        if (options.filters.region) {
-          params.append("region", options.filters.region);
-        }
-        if (options.filters.dateRange) {
-          params.append("date_start", options.filters.dateRange.start);
-          params.append("date_end", options.filters.dateRange.end);
-        }
-        if (options.filters.accuracy) {
-          params.append(
-            "accuracy_min",
-            options.filters.accuracy.min.toString()
-          );
-          params.append(
-            "accuracy_max",
-            options.filters.accuracy.max.toString()
-          );
-        }
-        if (options.filters.confidence) {
-          params.append(
-            "confidence_min",
-            options.filters.confidence.min.toString()
-          );
-          params.append(
-            "confidence_max",
-            options.filters.confidence.max.toString()
-          );
-        }
-        if (options.filters.trend) {
-          params.append("trend", options.filters.trend);
-        }
-        if (options.filters.seasonality) {
-          params.append("seasonality", options.filters.seasonality);
-        }
-      }
-
-      const response = await apiUtils.downloadFile(
-        `/api/forecasts/export/?${params.toString()}`
-      );
-
-      return response;
-    } catch (error: any) {
-      console.error("Export forecasts error:", error);
-
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to export forecasts.";
-
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Get forecast metrics/analytics
-   */
-  async getForecastMetrics(
-    filters?: ForecastFilters
-  ): Promise<ForecastMetrics> {
+  ): Promise<ForecastResult[]> {
     try {
       const params = new URLSearchParams();
-
-      // Add filters to params
       if (filters) {
-        if (filters.productName) {
-          params.append("product_name", filters.productName);
-        }
-        if (filters.category) {
-          params.append("category", filters.category);
-        }
-        if (filters.region) {
-          params.append("region", filters.region);
-        }
-        if (filters.dateRange) {
-          params.append("date_start", filters.dateRange.start);
-          params.append("date_end", filters.dateRange.end);
-        }
+        Object.entries(filters).forEach(([key, value]) => {
+          if (value !== undefined && value !== null) {
+            params.append(key, String(value));
+          }
+        });
       }
 
-      const response = await apiUtils.get<ForecastMetrics>(
-        `/api/forecasts/metrics/?${params.toString()}`
+      const response = await apiUtils.get<ForecastResult[]>(
+        `/forecast/results/?${params.toString()}`
       );
-
       return response.data || (response as any);
     } catch (error: any) {
-      console.error("Get forecast metrics error:", error);
-
+      console.error("Get forecast results error:", error);
       const errorMessage =
         error.response?.data?.message ||
         error.response?.data?.error ||
-        "Failed to fetch forecast metrics.";
-
+        "Failed to fetch forecast results.";
       throw new Error(errorMessage);
     }
   }
 
   /**
-   * Get available forecast models
+   * Get forecast summary statistics
    */
-  async getAvailableModels(): Promise<{
-    models: {
-      id: string;
-      name: string;
-      description: string;
-      performance: number;
-    }[];
-  }> {
+  async getForecastSummary(batchId?: string): Promise<ForecastSummary> {
     try {
-      const response = await apiUtils.get("/api/forecasts/models/");
+      const params = new URLSearchParams();
+      if (batchId) {
+        params.append("batch_id", batchId);
+      }
 
+      const response = await apiUtils.get<ForecastSummary>(
+        `/forecast/summary/?${params.toString()}`
+      );
       return response.data || (response as any);
     } catch (error: any) {
-      console.error("Get available models error:", error);
-
+      console.error("Get forecast summary error:", error);
       const errorMessage =
         error.response?.data?.message ||
         error.response?.data?.error ||
-        "Failed to fetch available models.";
-
+        "Failed to fetch forecast summary.";
       throw new Error(errorMessage);
     }
   }
 
   /**
-   * Validate forecast data
+   * Update forecast result (edit quantity/value)
    */
-  async validateForecastData(data: Partial<ForecastData>[]): Promise<{
-    isValid: boolean;
-    errors: string[];
-    warnings: string[];
-  }> {
+  async updateForecastResult(
+    id: number,
+    updates: { edited_quantity?: number; edited_value?: number }
+  ): Promise<ForecastResult> {
     try {
-      const response = await apiUtils.post("/api/forecasts/validate/", {
-        data,
+      const response = await apiUtils.patch<ForecastResult>(
+        `/forecast/results/${id}/`,
+        updates
+      );
+      return response.data || (response as any);
+    } catch (error: any) {
+      console.error("Update forecast result error:", error);
+      const errorMessage =
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        "Failed to update forecast result.";
+      throw new Error(errorMessage);
+    }
+  }
+
+  /**
+   * Get historical sales data
+   */
+  async getHistoricalSales(): Promise<HistoricalSales[]> {
+    try {
+      const response = await apiUtils.get<HistoricalSales[]>(
+        "/historical-sales/"
+      );
+      return response.data || (response as any);
+    } catch (error: any) {
+      console.error("Get historical sales error:", error);
+      const errorMessage =
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        "Failed to fetch historical sales.";
+      throw new Error(errorMessage);
+    }
+  }
+
+  /**
+   * Export forecasts as CSV
+   */
+  async exportForecasts(): Promise<Blob> {
+    try {
+      const response = await apiUtils.get("/forecast/download/", {
+        responseType: "blob",
       });
-
       return response.data || (response as any);
     } catch (error: any) {
-      console.error("Validate forecast data error:", error);
-
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to validate forecast data.";
-
+      console.error("Export forecasts error:", error);
+      const errorMessage = "Failed to export forecasts.";
       throw new Error(errorMessage);
     }
+  }
+
+  /**
+   * Process forecast results for analytics
+   */
+  processItemAnalytics(forecasts: ForecastResult[]): ItemForecastAnalytics[] {
+    const itemMap = new Map<string, ItemForecastAnalytics>();
+
+    forecasts.forEach((forecast) => {
+      const existing = itemMap.get(forecast.item_name);
+      if (existing) {
+        existing.total_predicted_quantity += forecast.final_quantity;
+        existing.total_predicted_value += forecast.final_value;
+        existing.forecast_count += 1;
+        if (!existing.customers.includes(forecast.customer_name)) {
+          existing.customers.push(forecast.customer_name);
+        }
+      } else {
+        itemMap.set(forecast.item_name, {
+          item_name: forecast.item_name,
+          total_predicted_quantity: forecast.final_quantity,
+          total_predicted_value: forecast.final_value,
+          forecast_count: 1,
+          customers: [forecast.customer_name],
+        });
+      }
+    });
+
+    return Array.from(itemMap.values()).sort(
+      (a, b) => b.total_predicted_value - a.total_predicted_value
+    );
+  }
+
+  /**
+   * Process forecast results for customer analytics
+   */
+  processCustomerAnalytics(
+    forecasts: ForecastResult[]
+  ): CustomerForecastAnalytics[] {
+    const customerMap = new Map<string, CustomerForecastAnalytics>();
+
+    forecasts.forEach((forecast) => {
+      const existing = customerMap.get(forecast.customer_name);
+      if (existing) {
+        existing.total_predicted_quantity += forecast.final_quantity;
+        existing.total_predicted_value += forecast.final_value;
+        existing.forecast_count += 1;
+        if (!existing.items.includes(forecast.item_name)) {
+          existing.items.push(forecast.item_name);
+        }
+      } else {
+        customerMap.set(forecast.customer_name, {
+          customer_name: forecast.customer_name,
+          total_predicted_value: forecast.final_value,
+          total_predicted_quantity: forecast.final_quantity,
+          forecast_count: 1,
+          items: [forecast.item_name],
+        });
+      }
+    });
+
+    return Array.from(customerMap.values()).sort(
+      (a, b) => b.total_predicted_value - a.total_predicted_value
+    );
+  }
+
+  /**
+   * Combine historical and forecast data for trend analysis
+   */
+  processHistoricalVsForecastData(
+    historicalSales: HistoricalSales[],
+    forecasts: ForecastResult[],
+    filterItem?: string,
+    filterCustomer?: string
+  ): HistoricalVsForecastData[] {
+    const combinedMap = new Map<string, HistoricalVsForecastData>();
+
+    // Process historical data
+    historicalSales.forEach((sale) => {
+      const key = `${sale.item.item_name}|${sale.customer.customer_name}`;
+
+      if (filterItem && sale.item.item_name !== filterItem) return;
+      if (filterCustomer && sale.customer.customer_name !== filterCustomer)
+        return;
+
+      const existing = combinedMap.get(key);
+      const month = sale.date.substring(0, 7); // YYYY-MM
+
+      if (existing) {
+        const existingMonth = existing.historical_data.find(
+          (h) => h.month === month
+        );
+        if (existingMonth) {
+          existingMonth.quantity += sale.qty;
+          existingMonth.value += sale.total_value;
+        } else {
+          existing.historical_data.push({
+            month,
+            quantity: sale.qty,
+            value: sale.total_value,
+          });
+        }
+      } else {
+        combinedMap.set(key, {
+          item_name: sale.item.item_name,
+          customer_name: sale.customer.customer_name,
+          historical_data: [
+            {
+              month,
+              quantity: sale.qty,
+              value: sale.total_value,
+            },
+          ],
+          forecast_data: [],
+        });
+      }
+    });
+
+    // Process forecast data
+    forecasts.forEach((forecast) => {
+      const key = `${forecast.item_name}|${forecast.customer_name}`;
+
+      if (filterItem && forecast.item_name !== filterItem) return;
+      if (filterCustomer && forecast.customer_name !== filterCustomer) return;
+
+      const existing = combinedMap.get(key);
+      const month = forecast.forecast_month.substring(0, 7); // YYYY-MM
+
+      if (existing) {
+        existing.forecast_data.push({
+          month,
+          quantity: forecast.final_quantity,
+          value: forecast.final_value,
+          is_edited: forecast.is_edited_by_user,
+        });
+      } else {
+        combinedMap.set(key, {
+          item_name: forecast.item_name,
+          customer_name: forecast.customer_name,
+          historical_data: [],
+          forecast_data: [
+            {
+              month,
+              quantity: forecast.final_quantity,
+              value: forecast.final_value,
+              is_edited: forecast.is_edited_by_user,
+            },
+          ],
+        });
+      }
+    });
+
+    return Array.from(combinedMap.values()).map((data) => ({
+      ...data,
+      historical_data: data.historical_data.sort((a, b) =>
+        a.month.localeCompare(b.month)
+      ),
+      forecast_data: data.forecast_data.sort((a, b) =>
+        a.month.localeCompare(b.month)
+      ),
+    }));
   }
 }
 
-// Export singleton instance
-export const forecastService = new ForecastService();
-export default forecastService;
+export default new ForecastService();

@@ -23,12 +23,15 @@ export type {
 } from "./upload.service";
 
 export type {
-  ForecastData,
-  ForecastRequest,
-  ForecastResponse,
-  ForecastJob,
+  ForecastResult,
+  ForecastGenerationRequest,
+  ForecastGenerationResponse,
+  ForecastSummary,
   ForecastFilters,
-  ForecastMetrics,
+  HistoricalSales,
+  ItemForecastAnalytics,
+  CustomerForecastAnalytics,
+  HistoricalVsForecastData,
 } from "./forecast.service";
 
 export type {

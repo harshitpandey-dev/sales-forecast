@@ -163,7 +163,12 @@ class GenerateForecastView(APIView):
             
             # Generate forecasts
             months_to_forecast = serializer.validated_data.get('months_to_forecast', 3)
-            result = forecasting_service.generate_forecasts(months_to_forecast)
+            run_month = serializer.validated_data.get('run_month', None)
+            
+            result = forecasting_service.generate_forecasts(
+                months_to_forecast=months_to_forecast,
+                run_month=run_month
+            )
             
             if result['success']:
                 return Response(result, status=status.HTTP_200_OK)
@@ -186,12 +191,15 @@ class ForecastResultsView(generics.ListAPIView):
     def get_queryset(self):
         queryset = ForecastResult.objects.filter(
             company=self.request.user.company
-        ).select_related('item', 'customer').order_by('forecast_month', 'item__item_name')
+        ).select_related('item', 'customer', 'edited_by').order_by('forecast_month', 'item__item_name')
         
         # Apply filters
         item_name = self.request.query_params.get('item', None)
         customer_name = self.request.query_params.get('customer', None)
         month = self.request.query_params.get('month', None)
+        generation_month = self.request.query_params.get('generation_month', None)
+        batch_id = self.request.query_params.get('batch_id', None)
+        is_edited = self.request.query_params.get('is_edited', None)
         
         if item_name:
             queryset = queryset.filter(item__item_name__icontains=item_name)
@@ -205,6 +213,25 @@ class ForecastResultsView(generics.ListAPIView):
                 queryset = queryset.filter(forecast_month__year=month_date.year, forecast_month__month=month_date.month)
             except ValueError:
                 pass  # Ignore invalid date format
+                
+        if generation_month:
+            try:
+                gen_month_date = datetime.strptime(generation_month, '%Y-%m').date()
+                queryset = queryset.filter(generation_month__year=gen_month_date.year, generation_month__month=gen_month_date.month)
+            except ValueError:
+                pass  # Ignore invalid date format
+                
+        if batch_id:
+            try:
+                import uuid
+                batch_uuid = uuid.UUID(batch_id)
+                queryset = queryset.filter(generation_batch_id=batch_uuid)
+            except ValueError:
+                pass  # Ignore invalid UUID format
+                
+        if is_edited is not None:
+            is_edited_bool = is_edited.lower() in ('true', '1', 'yes')
+            queryset = queryset.filter(is_edited_by_user=is_edited_bool)
         
         return queryset
 
@@ -221,8 +248,8 @@ class ForecastResultUpdateView(generics.RetrieveUpdateAPIView):
         partial = kwargs.pop('partial', False)
         instance = self.get_object()
         
-        # Only allow updating predicted_quantity and predicted_value
-        allowed_fields = ['predicted_quantity', 'predicted_value']
+        # Only allow updating edit fields
+        allowed_fields = ['edited_quantity', 'edited_value']
         update_data = {k: v for k, v in request.data.items() if k in allowed_fields}
         
         serializer = self.get_serializer(instance, data=update_data, partial=partial)
@@ -230,6 +257,36 @@ class ForecastResultUpdateView(generics.RetrieveUpdateAPIView):
         self.perform_update(serializer)
         
         return Response(serializer.data)
+
+
+class ForecastSummaryView(APIView):
+    """Get forecast summary statistics"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        try:
+            forecasting_service = ForecastingService(request.user.company)
+            
+            # Get optional batch_id filter
+            batch_id = request.query_params.get('batch_id', None)
+            if batch_id:
+                try:
+                    import uuid
+                    batch_id = uuid.UUID(batch_id)
+                except ValueError:
+                    return Response({
+                        'error': 'Invalid batch_id format'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            
+            summary = forecasting_service.get_forecast_summary(batch_id)
+            return Response(summary, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            logger.error(f"Error getting forecast summary: {e}")
+            return Response({
+                'error': 'Failed to get forecast summary',
+                'detail': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(['GET'])

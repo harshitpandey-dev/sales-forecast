@@ -90,24 +90,55 @@ class ForecastResult(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='forecast_results')
     item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='forecast_results')
     customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='forecast_results')
-    forecast_month = models.DateField()
+    
+    forecast_month = models.DateField()  # first day of forecast month
     predicted_quantity = models.DecimalField(max_digits=15, decimal_places=3)
     predicted_value = models.DecimalField(max_digits=15, decimal_places=2)
+    
+    # Edit fields for user modifications
+    edited_quantity = models.DecimalField(max_digits=15, decimal_places=3, null=True, blank=True)
+    edited_value = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
     is_edited_by_user = models.BooleanField(default=False)
+    
+    # Versioning and metadata
+    generation_month = models.DateField()  # first day of month forecast was generated
+    generation_batch_id = models.UUIDField()
+    history_months_used = models.IntegerField(default=0)
+    rate_reference_date = models.DateField(null=True, blank=True)
+    
+    # User tracking
+    edited_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='edited_forecasts')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = 'forecast_results'
-        unique_together = ['company', 'item', 'customer', 'forecast_month']
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "customer", "item", "forecast_month", "generation_month"],
+                name="unique_forecast_per_month_generation"
+            )
+        ]
         indexes = [
             models.Index(fields=['company', 'forecast_month']),
             models.Index(fields=['item', 'forecast_month']),
             models.Index(fields=['customer', 'forecast_month']),
+            models.Index(fields=['generation_batch_id']),
+            models.Index(fields=['generation_month']),
         ]
 
     def __str__(self):
         return f"{self.item.item_name} - {self.customer.customer_name} - {self.forecast_month}"
+    
+    @property
+    def final_quantity(self):
+        """Return edited quantity if available, otherwise predicted quantity"""
+        return self.edited_quantity if self.edited_quantity is not None else self.predicted_quantity
+    
+    @property
+    def final_value(self):
+        """Return edited value if available, otherwise predicted value"""
+        return self.edited_value if self.edited_value is not None else self.predicted_value
 
 
 class UploadAuditLog(models.Model):

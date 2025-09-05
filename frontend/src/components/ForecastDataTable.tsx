@@ -1,7 +1,5 @@
-import React, { useState, useMemo } from "react";
+import { useState, useMemo } from "react";
 import {
-  Table,
-  ScrollArea,
   Text,
   TextInput,
   Group,
@@ -11,6 +9,8 @@ import {
   Paper,
   Stack,
   Badge,
+  NumberInput,
+  Select,
 } from "@mantine/core";
 import {
   IconChevronUp,
@@ -45,6 +45,12 @@ interface ForecastDataTableProps {
   customerForecasts: any[];
   filters: any;
   onForecastUpdate?: () => void;
+  showOnlyItems?: boolean;
+  showOnlyCustomers?: boolean;
+  title?: string;
+  customerFilter?: string;
+  onCustomerFilterChange?: (customer: string) => void;
+  uniqueCustomers?: string[];
 }
 
 export default function ForecastDataTable({
@@ -53,8 +59,16 @@ export default function ForecastDataTable({
   customerForecasts,
   filters,
   onForecastUpdate,
+  showOnlyItems = false,
+  showOnlyCustomers = false,
+  title,
+  customerFilter = "all",
+  onCustomerFilterChange,
+  uniqueCustomers = [],
 }: ForecastDataTableProps) {
-  const [activeTab, setActiveTab] = useState<string | null>("items");
+  const [activeTab, setActiveTab] = useState<string | null>(
+    showOnlyItems ? "items" : showOnlyCustomers ? "customers" : "items"
+  );
   const [sortConfig, setSortConfig] = useState<{
     key: string | null;
     direction: "asc" | "desc";
@@ -66,6 +80,37 @@ export default function ForecastDataTable({
     {}
   );
   const [globalFilter, setGlobalFilter] = useState("");
+  const [editingCell, setEditingCell] = useState<{
+    rowId: string;
+    columnKey: string;
+    value: number;
+  } | null>(null);
+
+  const handleCellEdit = async (row: any, field: string, value: number) => {
+    const isItemTable = activeTab === "items";
+    const forecasts = isItemTable ? itemForecasts : customerForecasts;
+    const identifier = isItemTable ? row.item : row.customer_name;
+    const identifierField = isItemTable ? "item" : "customer_name";
+
+    const forecast = forecasts.find(
+      (f: any) => f[identifierField] === identifier && f.month === field
+    );
+
+    if (forecast && onForecastUpdate) {
+      try {
+        const updateData = isItemTable
+          ? { predicted_qty: Number(value), is_adjusted: true }
+          : { predicted_value: Number(value), is_adjusted: true };
+
+        // Simulated API call - replace with actual API implementation
+        console.log("Updating forecast:", forecast.id, updateData);
+        onForecastUpdate();
+      } catch (error) {
+        console.error("Error updating forecast:", error);
+      }
+    }
+    setEditingCell(null);
+  };
 
   const handleSort = (columnKey: string) => {
     setSortConfig((prev) => ({
@@ -135,6 +180,9 @@ export default function ForecastDataTable({
       )
         return false;
       if (filters.item !== "all" && record.item !== filters.item) return false;
+      // Add customer filter for item table
+      if (customerFilter !== "all" && record.customer_name !== customerFilter)
+        return false;
       return true;
     });
 
@@ -208,6 +256,7 @@ export default function ForecastDataTable({
     globalFilter,
     columnFilters,
     sortConfig,
+    customerFilter,
   ]);
 
   const customerTableData = useMemo(() => {
@@ -319,6 +368,9 @@ export default function ForecastDataTable({
   };
 
   const renderTable = (data: any[], isItemTable: boolean) => {
+    const stickyLeftOffset = isItemTable ? 200 : 200;
+    const unitColumnWidth = isItemTable ? 80 : 0;
+
     return (
       <Stack gap="md" style={{ height: "100%" }}>
         {/* Global Search */}
@@ -335,22 +387,46 @@ export default function ForecastDataTable({
           </Group>
         </Paper>
 
-        {/* Table */}
-        <ScrollArea style={{ flex: 1 }}>
-          <Table stickyHeader striped highlightOnHover>
-            <Table.Thead>
-              <Table.Tr>
-                {/* Fixed Columns */}
-                <Table.Th
+        {/* Table with horizontal scroll */}
+        <div style={{ flex: 1, overflow: "auto", border: "1px solid #e5e7eb" }}>
+          <table
+            style={{
+              borderCollapse: "collapse",
+              fontSize: "12px",
+              minWidth: `${
+                stickyLeftOffset + unitColumnWidth + months.length * 100
+              }px`,
+            }}
+          >
+            <thead
+              style={{
+                position: "sticky",
+                top: 0,
+                zIndex: 10,
+                backgroundColor: "#f8f9fa",
+              }}
+            >
+              <tr>
+                {/* Fixed Name Column */}
+                <th
                   style={{
-                    minWidth: 200,
+                    border: "1px solid #dee2e6",
+                    backgroundColor: "#f8f9fa",
                     position: "sticky",
                     left: 0,
-                    backgroundColor: "white",
-                    zIndex: 10,
+                    zIndex: 20,
+                    minWidth: `${stickyLeftOffset}px`,
+                    maxWidth: `${stickyLeftOffset}px`,
                   }}
                 >
-                  <Group justify="space-between">
+                  <div
+                    style={{
+                      padding: "8px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
                     <Text fw={600} size="sm">
                       {isItemTable ? "ITEM" : "CUSTOMER"}
                     </Text>
@@ -363,36 +439,58 @@ export default function ForecastDataTable({
                     >
                       {getSortIcon(isItemTable ? "item" : "customer_name")}
                     </ActionIcon>
-                  </Group>
-                  <TextInput
-                    value={
-                      columnFilters[isItemTable ? "item" : "customer_name"] ||
-                      ""
-                    }
-                    onChange={(e) =>
-                      handleColumnFilter(
-                        isItemTable ? "item" : "customer_name",
-                        e.currentTarget.value
-                      )
-                    }
-                    placeholder="Filter..."
-                    size="xs"
-                    mt="xs"
-                  />
-                </Table.Th>
+                  </div>
+                  <div style={{ padding: "0 8px 8px 8px" }}>
+                    <TextInput
+                      value={
+                        columnFilters[isItemTable ? "item" : "customer_name"] ||
+                        ""
+                      }
+                      onChange={(e) =>
+                        handleColumnFilter(
+                          isItemTable ? "item" : "customer_name",
+                          e.currentTarget.value
+                        )
+                      }
+                      placeholder="Filter..."
+                      size="xs"
+                    />
+                  </div>
+                </th>
 
+                {/* Unit Column for Items */}
                 {isItemTable && (
-                  <Table.Th style={{ minWidth: 80 }}>
-                    <Text fw={600} size="sm" ta="center">
-                      Unit
-                    </Text>
-                  </Table.Th>
+                  <th
+                    style={{
+                      border: "1px solid #dee2e6",
+                      backgroundColor: "#f8f9fa",
+                      position: "sticky",
+                      left: `${stickyLeftOffset}px`,
+                      zIndex: 20,
+                      minWidth: `${unitColumnWidth}px`,
+                      maxWidth: `${unitColumnWidth}px`,
+                    }}
+                  >
+                    <div style={{ padding: "8px", textAlign: "center" }}>
+                      <Text fw={600} size="sm">
+                        Unit
+                      </Text>
+                    </div>
+                  </th>
                 )}
 
                 {/* Month Columns */}
                 {months.map((month) => (
-                  <Table.Th key={month.key} style={{ minWidth: 100 }}>
-                    <Stack gap={2} align="center">
+                  <th
+                    key={month.key}
+                    style={{
+                      border: "1px solid #dee2e6",
+                      backgroundColor: "#f8f9fa",
+                      minWidth: "100px",
+                      maxWidth: "100px",
+                    }}
+                  >
+                    <Stack gap={2} align="center" style={{ padding: "8px" }}>
                       <Text fw={600} size="xs">
                         {month.label}
                       </Text>
@@ -404,38 +502,65 @@ export default function ForecastDataTable({
                         {month.type === "forecast" ? "Forecast" : "Actual"}
                       </Badge>
                     </Stack>
-                  </Table.Th>
+                  </th>
                 ))}
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
+              </tr>
+            </thead>
+            <tbody>
               {data.map((row: any, index: number) => (
-                <Table.Tr key={index}>
+                <tr
+                  key={index}
+                  style={{
+                    backgroundColor: index % 2 === 0 ? "#ffffff" : "#f8f9fa",
+                  }}
+                >
                   {/* Fixed Name Column */}
-                  <Table.Td
+                  <td
                     style={{
+                      border: "1px solid #dee2e6",
                       position: "sticky",
                       left: 0,
-                      backgroundColor: "white",
+                      backgroundColor: index % 2 === 0 ? "#ffffff" : "#f8f9fa",
                       zIndex: 5,
+                      minWidth: `${stickyLeftOffset}px`,
+                      maxWidth: `${stickyLeftOffset}px`,
                     }}
                   >
-                    <Text
-                      size="sm"
-                      truncate="end"
+                    <div
+                      style={{
+                        padding: "4px",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
                       title={isItemTable ? row.item : row.customer_name}
                     >
-                      {isItemTable ? row.item : row.customer_name}
-                    </Text>
-                  </Table.Td>
+                      <Text size="sm">
+                        {isItemTable ? row.item : row.customer_name}
+                      </Text>
+                    </div>
+                  </td>
 
                   {/* Unit Column for Items */}
                   {isItemTable && (
-                    <Table.Td>
-                      <Text size="sm" ta="center" c="dimmed">
-                        {row.unit}
-                      </Text>
-                    </Table.Td>
+                    <td
+                      style={{
+                        border: "1px solid #dee2e6",
+                        position: "sticky",
+                        left: `${stickyLeftOffset}px`,
+                        backgroundColor:
+                          index % 2 === 0 ? "#ffffff" : "#f8f9fa",
+                        zIndex: 5,
+                        minWidth: `${unitColumnWidth}px`,
+                        maxWidth: `${unitColumnWidth}px`,
+                      }}
+                    >
+                      <div style={{ padding: "4px", textAlign: "center" }}>
+                        <Text size="sm" c="dimmed">
+                          {row.unit}
+                        </Text>
+                      </div>
+                    </td>
                   )}
 
                   {/* Month Data Columns */}
@@ -447,85 +572,187 @@ export default function ForecastDataTable({
                     const isForecast = month.type === "forecast";
 
                     return (
-                      <Table.Td
+                      <td
                         key={month.key}
+                        onClick={() => {
+                          if (isForecast) {
+                            setEditingCell({
+                              rowId: `${index}`,
+                              columnKey: month.key,
+                              value: displayValue,
+                            });
+                          }
+                        }}
                         style={{
+                          border: "1px solid #dee2e6",
                           backgroundColor: isForecast ? "#f0f7ff" : undefined,
+                          minWidth: "100px",
+                          maxWidth: "100px",
+                          cursor: isForecast ? "pointer" : "default",
                         }}
                       >
-                        <Text
-                          size="sm"
-                          ta="right"
-                          fw={isForecast ? 600 : 400}
-                          c={isForecast ? "blue.8" : "dark"}
-                        >
-                          {displayValue > 0
-                            ? isItemTable
-                              ? displayValue.toLocaleString()
-                              : `₹${displayValue.toLocaleString()}`
-                            : ""}
-                        </Text>
-                      </Table.Td>
+                        <div style={{ padding: "4px", textAlign: "right" }}>
+                          {editingCell &&
+                          editingCell.rowId === `${index}` &&
+                          editingCell.columnKey === month.key ? (
+                            <NumberInput
+                              value={editingCell.value}
+                              onChange={(value) =>
+                                setEditingCell({
+                                  ...editingCell,
+                                  value: typeof value === "number" ? value : 0,
+                                })
+                              }
+                              onBlur={() =>
+                                handleCellEdit(
+                                  row,
+                                  month.key,
+                                  editingCell.value
+                                )
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  handleCellEdit(
+                                    row,
+                                    month.key,
+                                    editingCell.value
+                                  );
+                                } else if (e.key === "Escape") {
+                                  setEditingCell(null);
+                                }
+                              }}
+                              size="xs"
+                              style={{ width: "100%" }}
+                              autoFocus
+                            />
+                          ) : (
+                            <Text
+                              size="sm"
+                              fw={isForecast ? 600 : 400}
+                              c={isForecast ? "blue.8" : "dark"}
+                            >
+                              {displayValue > 0
+                                ? isItemTable
+                                  ? displayValue.toLocaleString()
+                                  : `₹${displayValue.toLocaleString()}`
+                                : ""}
+                            </Text>
+                          )}
+                        </div>
+                      </td>
                     );
                   })}
-                </Table.Tr>
+                </tr>
               ))}
-            </Table.Tbody>
-          </Table>
-        </ScrollArea>
+            </tbody>
+          </table>
+        </div>
       </Stack>
     );
   };
 
   return (
-    <Paper style={{ height: "100%" }} withBorder>
-      <Tabs value={activeTab} onChange={setActiveTab}>
-        <Tabs.List
-          style={{ borderBottom: "1px solid #e5e7eb", padding: "16px" }}
-        >
-          <Tabs.Tab value="items">Items Forecast</Tabs.Tab>
-          <Tabs.Tab value="customers">Customer Revenue</Tabs.Tab>
-
-          <Group ml="auto" gap="lg">
-            <Group gap="sm">
-              <Box
-                w={16}
-                h={16}
-                style={{
-                  backgroundColor: "#f8f9fa",
-                  border: "1px solid #dee2e6",
-                }}
-              />
-              <Text size="xs" c="dimmed">
-                Actual
-              </Text>
-            </Group>
-            <Group gap="sm">
-              <Box
-                w={16}
-                h={16}
-                style={{
-                  backgroundColor: "#f0f7ff",
-                  border: "1px solid #dee2e6",
-                }}
-              />
-              <Text size="xs" c="dimmed">
-                Forecast
-              </Text>
-            </Group>
+    <Paper
+      style={{ height: "100%", display: "flex", flexDirection: "column" }}
+      withBorder
+    >
+      {/* Header with Title or Tabs and Legend */}
+      <div
+        style={{
+          borderBottom: "1px solid #e5e7eb",
+          padding: "16px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexShrink: 0,
+        }}
+      >
+        {/* Show title if provided, otherwise show tabs */}
+        {title ? (
+          <Text fw={600} size="lg">
+            {title}
+          </Text>
+        ) : !showOnlyItems && !showOnlyCustomers ? (
+          <Tabs value={activeTab} onChange={setActiveTab}>
+            <Tabs.List>
+              <Tabs.Tab value="items">Items Forecast</Tabs.Tab>
+              <Tabs.Tab value="customers">Customer Revenue</Tabs.Tab>
+            </Tabs.List>
+          </Tabs>
+        ) : (
+          <Group>
+            <Text fw={600} size="lg">
+              {showOnlyItems ? "Items Forecast" : "Customer Revenue Forecast"}
+            </Text>
+            {showOnlyItems &&
+              onCustomerFilterChange &&
+              uniqueCustomers.length > 0 && (
+                <Select
+                  value={customerFilter}
+                  onChange={(value) => onCustomerFilterChange(value || "all")}
+                  data={[
+                    { value: "all", label: "All Customers" },
+                    ...uniqueCustomers.map((customer) => ({
+                      value: customer,
+                      label: customer,
+                    })),
+                  ]}
+                  placeholder="Select Customer"
+                  style={{ minWidth: 200 }}
+                  searchable
+                />
+              )}
           </Group>
-        </Tabs.List>
+        )}
 
-        <Box p="md" style={{ height: "calc(100% - 60px)" }}>
-          <Tabs.Panel value="items">
-            {renderTable(itemTableData, true)}
-          </Tabs.Panel>
+        <Group gap="lg">
+          <Group gap="sm">
+            <Box
+              w={16}
+              h={16}
+              style={{
+                backgroundColor: "#f8f9fa",
+                border: "1px solid #dee2e6",
+              }}
+            />
+            <Text size="xs" c="dimmed">
+              Actual
+            </Text>
+          </Group>
+          <Group gap="sm">
+            <Box
+              w={16}
+              h={16}
+              style={{
+                backgroundColor: "#f0f7ff",
+                border: "1px solid #dee2e6",
+              }}
+            />
+            <Text size="xs" c="dimmed">
+              Forecast
+            </Text>
+          </Group>
+        </Group>
+      </div>
 
-          <Tabs.Panel value="customers">
-            {renderTable(customerTableData, false)}
-          </Tabs.Panel>
-        </Box>
-      </Tabs>
+      {/* Tab Content */}
+      <Box style={{ flex: 1, overflow: "hidden" }}>
+        {showOnlyItems ? (
+          renderTable(itemTableData, true)
+        ) : showOnlyCustomers ? (
+          renderTable(customerTableData, false)
+        ) : (
+          <Tabs value={activeTab} onChange={setActiveTab}>
+            <Tabs.Panel value="items" style={{ height: "100%" }}>
+              {renderTable(itemTableData, true)}
+            </Tabs.Panel>
+
+            <Tabs.Panel value="customers" style={{ height: "100%" }}>
+              {renderTable(customerTableData, false)}
+            </Tabs.Panel>
+          </Tabs>
+        )}
+      </Box>
     </Paper>
   );
 }
