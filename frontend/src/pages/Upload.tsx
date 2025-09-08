@@ -720,10 +720,10 @@ export default function UploadPage() {
             <Card
               withBorder
               radius="md"
-              p="lg"
+              p="xl"
               style={{
-                position: "sticky",
-                top: "24px",
+                boxShadow:
+                  "0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)",
                 backgroundColor: "rgba(255, 255, 255, 0.9)",
                 backdropFilter: "blur(8px)",
               }}
@@ -754,15 +754,15 @@ export default function UploadPage() {
                   <Text fw={600} mb="md">
                     Upload Instructions
                   </Text>
-                  <Alert
-                    color="blue"
-                    icon={<IconAlertCircle size={16} />}
-                    mb="md"
-                  >
+                  <Alert color="blue" mb="md">
                     <Text size="sm" fw={500} mb="xs">
                       How to Upload:
                     </Text>
-                    <List spacing="xs" size="sm">
+                    <List
+                      spacing="xs"
+                      size="sm"
+                      icon={<IconAlertCircle size={14} />}
+                    >
                       <List.Item>
                         Download the Excel template using the button above
                       </List.Item>
@@ -775,26 +775,20 @@ export default function UploadPage() {
                       </List.Item>
                     </List>
                   </Alert>
+
+                  {/* Quick Help */}
+                  <div style={{ marginTop: "24px" }}>
+                    <Text fw={600} mb="sm" size="sm">
+                      Need Help?
+                    </Text>
+                    <Text size="xs" c="dimmed" mb="sm">
+                      Make sure your Excel file follows the template structure
+                      exactly. All headers must match and data types must be
+                      correct.
+                    </Text>
+                  </div>
                 </>
               )}
-
-              {/* Quick Help */}
-              <div style={{ marginTop: "24px" }}>
-                <Text fw={600} mb="sm" size="sm">
-                  Need Help?
-                </Text>
-                <Text size="xs" c="dimmed" mb="sm">
-                  Make sure your Excel file follows the template structure
-                  exactly. All headers must match and data types must be
-                  correct.
-                </Text>
-                <Alert color="yellow">
-                  <Text size="xs">
-                    <strong>Hard Stops:</strong> Wrong headers, &gt;10k rows,
-                    invalid data types
-                  </Text>
-                </Alert>
-              </div>
             </Card>
           </Grid.Col>
         </Grid>

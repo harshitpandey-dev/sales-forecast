@@ -681,7 +681,7 @@ export default function DataHistoryPage() {
 
       <Stack gap="lg" style={{ flex: 1, overflow: "hidden" }}>
         {/* Header */}
-        <Group justify="space-between" align="flex-start" pt="lg">
+        <Group justify="space-between" align="center">
           <Stack gap="xs">
             <Title order={1} c="dark" fw={700}>
               Sales Data History
@@ -853,7 +853,7 @@ export default function DataHistoryPage() {
         {/* Data Table */}
         <Card
           shadow="sm"
-          padding="lg"
+          padding="0"
           radius="md"
           style={{ flex: 1, overflow: "hidden", position: "relative" }}
         >
@@ -864,273 +864,258 @@ export default function DataHistoryPage() {
               loaderProps={{ size: "sm" }}
             />
           )}
-          <Stack gap="md" style={{ height: "100%" }}>
-            <Group justify="space-between" align="center">
-              <Text fw={500}>
-                {searchLoading
-                  ? "Searching..."
-                  : `${filteredRecords.length} records found`}
-              </Text>
-              {searchLoading && (
-                <IconRefresh size={16} className="animate-spin" />
-              )}
-            </Group>
 
-            <ScrollArea style={{ flex: 1 }}>
-              <Table striped highlightOnHover style={{ width: "100%" }}>
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>
-                      <UnstyledButton onClick={() => handleSort("date")}>
-                        <Group justify="space-between">
-                          <Text fw={500} size="sm">
-                            Date
-                          </Text>
-                          {getSortIcon("date")}
-                        </Group>
-                      </UnstyledButton>
-                    </Table.Th>
-                    <Table.Th>
-                      <UnstyledButton onClick={() => handleSort("inv_no")}>
-                        <Group justify="space-between">
-                          <Text fw={500} size="sm">
-                            Invoice
-                          </Text>
-                          {getSortIcon("inv_no")}
-                        </Group>
-                      </UnstyledButton>
-                    </Table.Th>
-                    <Table.Th>
-                      <UnstyledButton
-                        onClick={() => handleSort("customer_name")}
-                      >
-                        <Group justify="space-between">
-                          <Text fw={500} size="sm">
-                            Customer
-                          </Text>
-                          {getSortIcon("customer_name")}
-                        </Group>
-                      </UnstyledButton>
-                    </Table.Th>
-                    <Table.Th>
-                      <UnstyledButton onClick={() => handleSort("item_name")}>
-                        <Group justify="space-between">
-                          <Text fw={500} size="sm">
-                            Item
-                          </Text>
-                          {getSortIcon("item_name")}
-                        </Group>
-                      </UnstyledButton>
-                    </Table.Th>
-                    <Table.Th>
-                      <UnstyledButton onClick={() => handleSort("qty")}>
-                        <Group justify="space-between">
-                          <Text fw={500} size="sm">
-                            Qty
-                          </Text>
-                          {getSortIcon("qty")}
-                        </Group>
-                      </UnstyledButton>
-                    </Table.Th>
-                    <Table.Th>
-                      <UnstyledButton onClick={() => handleSort("unit")}>
-                        <Group justify="space-between">
-                          <Text fw={500} size="sm">
-                            Unit
-                          </Text>
-                          {getSortIcon("unit")}
-                        </Group>
-                      </UnstyledButton>
-                    </Table.Th>
-                    <Table.Th>
-                      <UnstyledButton onClick={() => handleSort("rate")}>
-                        <Group justify="space-between">
-                          <Text fw={500} size="sm">
-                            Rate
-                          </Text>
-                          {getSortIcon("rate")}
-                        </Group>
-                      </UnstyledButton>
-                    </Table.Th>
-                    <Table.Th>Total</Table.Th>
-                    <Table.Th>Actions</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {paginatedRecords.map((record) => (
-                    <Table.Tr key={record.id}>
-                      <Table.Td>
-                        <Text size="sm">
-                          {new Date(record.date).toLocaleDateString()}
+          <Group justify="space-between" align="center">
+            {searchLoading && (
+              <IconRefresh size={16} className="animate-spin" />
+            )}
+          </Group>
+
+          <ScrollArea style={{ flex: 1 }}>
+            <Table striped highlightOnHover style={{ width: "100%" }}>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>
+                    <UnstyledButton onClick={() => handleSort("date")}>
+                      <Group justify="space-between">
+                        <Text fw={500} size="sm">
+                          Date
                         </Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Badge variant="light" size="sm">
-                          {getDisplayValue(record, "inv_no")}
-                        </Badge>
-                      </Table.Td>{" "}
-                      <Table.Td>
+                        {getSortIcon("date")}
+                      </Group>
+                    </UnstyledButton>
+                  </Table.Th>
+                  <Table.Th>
+                    <UnstyledButton onClick={() => handleSort("inv_no")}>
+                      <Group justify="space-between">
+                        <Text fw={500} size="sm">
+                          Invoice
+                        </Text>
+                        {getSortIcon("inv_no")}
+                      </Group>
+                    </UnstyledButton>
+                  </Table.Th>
+                  <Table.Th>
+                    <UnstyledButton onClick={() => handleSort("customer_name")}>
+                      <Group justify="space-between">
+                        <Text fw={500} size="sm">
+                          Customer
+                        </Text>
+                        {getSortIcon("customer_name")}
+                      </Group>
+                    </UnstyledButton>
+                  </Table.Th>
+                  <Table.Th>
+                    <UnstyledButton onClick={() => handleSort("item_name")}>
+                      <Group justify="space-between">
+                        <Text fw={500} size="sm">
+                          Item
+                        </Text>
+                        {getSortIcon("item_name")}
+                      </Group>
+                    </UnstyledButton>
+                  </Table.Th>
+                  <Table.Th>
+                    <UnstyledButton onClick={() => handleSort("qty")}>
+                      <Group justify="space-between">
+                        <Text fw={500} size="sm">
+                          Qty
+                        </Text>
+                        {getSortIcon("qty")}
+                      </Group>
+                    </UnstyledButton>
+                  </Table.Th>
+                  <Table.Th>
+                    <UnstyledButton onClick={() => handleSort("unit")}>
+                      <Group justify="space-between">
+                        <Text fw={500} size="sm">
+                          Unit
+                        </Text>
+                        {getSortIcon("unit")}
+                      </Group>
+                    </UnstyledButton>
+                  </Table.Th>
+                  <Table.Th>
+                    <UnstyledButton onClick={() => handleSort("rate")}>
+                      <Group justify="space-between">
+                        <Text fw={500} size="sm">
+                          Rate
+                        </Text>
+                        {getSortIcon("rate")}
+                      </Group>
+                    </UnstyledButton>
+                  </Table.Th>
+                  <Table.Th>Total</Table.Th>
+                  <Table.Th>Actions</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {paginatedRecords.map((record) => (
+                  <Table.Tr key={record.id}>
+                    <Table.Td>
+                      <Text size="sm">
+                        {new Date(record.date).toLocaleDateString()}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Badge variant="light" size="sm">
+                        {getDisplayValue(record, "inv_no")}
+                      </Badge>
+                    </Table.Td>{" "}
+                    <Table.Td>
+                      <Text
+                        size="sm"
+                        lineClamp={1}
+                        title={record.customer.customer_name}
+                      >
+                        {record.customer.customer_name}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text
+                        size="sm"
+                        lineClamp={1}
+                        title={record.item.item_name}
+                      >
+                        {record.item.item_name}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td
+                      onDoubleClick={() => handleCellDoubleClick(record, "qty")}
+                    >
+                      {editingCell?.recordId === record.id &&
+                      editingCell?.field === "qty" ? (
+                        <NumberInput
+                          value={getDisplayValue(record, "qty") as number}
+                          onChange={(value) =>
+                            handleCellChange(
+                              record.id,
+                              "qty",
+                              Math.floor(Number(value)) || 0 // Force whole numbers
+                            )
+                          }
+                          onBlur={() => setEditingCell(null)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") setEditingCell(null);
+                          }}
+                          decimalScale={0}
+                          allowDecimal={false}
+                          allowNegative={false}
+                          min={0}
+                          step={1}
+                          autoFocus
+                          size="xs"
+                        />
+                      ) : (
                         <Text
                           size="sm"
-                          lineClamp={1}
-                          title={record.customer.customer_name}
+                          ta="right"
+                          fw={500}
+                          style={{ cursor: "pointer" }}
                         >
-                          {record.customer.customer_name}
+                          {(
+                            getDisplayValue(record, "qty") as number
+                          ).toLocaleString()}
                         </Text>
-                      </Table.Td>
-                      <Table.Td>
+                      )}
+                    </Table.Td>
+                    <Table.Td
+                      onDoubleClick={() =>
+                        handleCellDoubleClick(record, "unit")
+                      }
+                    >
+                      {editingCell?.recordId === record.id &&
+                      editingCell?.field === "unit" ? (
+                        <TextInput
+                          value={getDisplayValue(record, "unit") as string}
+                          onChange={(e) =>
+                            handleCellChange(record.id, "unit", e.target.value)
+                          }
+                          onBlur={() => setEditingCell(null)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") setEditingCell(null);
+                          }}
+                          autoFocus
+                          size="xs"
+                        />
+                      ) : (
+                        <Text size="sm" style={{ cursor: "pointer" }}>
+                          {getDisplayValue(record, "unit")}
+                        </Text>
+                      )}
+                    </Table.Td>
+                    <Table.Td
+                      onDoubleClick={() =>
+                        handleCellDoubleClick(record, "rate")
+                      }
+                    >
+                      {editingCell?.recordId === record.id &&
+                      editingCell?.field === "rate" ? (
+                        <NumberInput
+                          value={getDisplayValue(record, "rate") as number}
+                          onChange={(value) =>
+                            handleCellChange(
+                              record.id,
+                              "rate",
+                              Number(value) || 0
+                            )
+                          }
+                          onBlur={() => setEditingCell(null)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") setEditingCell(null);
+                          }}
+                          decimalScale={4}
+                          fixedDecimalScale={false}
+                          allowNegative={false}
+                          autoFocus
+                          size="xs"
+                        />
+                      ) : (
                         <Text
                           size="sm"
-                          lineClamp={1}
-                          title={record.item.item_name}
+                          ta="right"
+                          fw={500}
+                          style={{ cursor: "pointer" }}
                         >
-                          {record.item.item_name}
-                        </Text>
-                      </Table.Td>
-                      <Table.Td
-                        onDoubleClick={() =>
-                          handleCellDoubleClick(record, "qty")
-                        }
-                      >
-                        {editingCell?.recordId === record.id &&
-                        editingCell?.field === "qty" ? (
-                          <NumberInput
-                            value={getDisplayValue(record, "qty") as number}
-                            onChange={(value) =>
-                              handleCellChange(
-                                record.id,
-                                "qty",
-                                Math.floor(Number(value)) || 0 // Force whole numbers
-                              )
-                            }
-                            onBlur={() => setEditingCell(null)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") setEditingCell(null);
-                            }}
-                            decimalScale={0}
-                            allowDecimal={false}
-                            allowNegative={false}
-                            min={0}
-                            step={1}
-                            autoFocus
-                            size="xs"
-                          />
-                        ) : (
-                          <Text
-                            size="sm"
-                            ta="right"
-                            fw={500}
-                            style={{ cursor: "pointer" }}
-                          >
-                            {(
-                              getDisplayValue(record, "qty") as number
-                            ).toLocaleString()}
-                          </Text>
-                        )}
-                      </Table.Td>
-                      <Table.Td
-                        onDoubleClick={() =>
-                          handleCellDoubleClick(record, "unit")
-                        }
-                      >
-                        {editingCell?.recordId === record.id &&
-                        editingCell?.field === "unit" ? (
-                          <TextInput
-                            value={getDisplayValue(record, "unit") as string}
-                            onChange={(e) =>
-                              handleCellChange(
-                                record.id,
-                                "unit",
-                                e.target.value
-                              )
-                            }
-                            onBlur={() => setEditingCell(null)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") setEditingCell(null);
-                            }}
-                            autoFocus
-                            size="xs"
-                          />
-                        ) : (
-                          <Text size="sm" style={{ cursor: "pointer" }}>
-                            {getDisplayValue(record, "unit")}
-                          </Text>
-                        )}
-                      </Table.Td>
-                      <Table.Td
-                        onDoubleClick={() =>
-                          handleCellDoubleClick(record, "rate")
-                        }
-                      >
-                        {editingCell?.recordId === record.id &&
-                        editingCell?.field === "rate" ? (
-                          <NumberInput
-                            value={getDisplayValue(record, "rate") as number}
-                            onChange={(value) =>
-                              handleCellChange(
-                                record.id,
-                                "rate",
-                                Number(value) || 0
-                              )
-                            }
-                            onBlur={() => setEditingCell(null)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") setEditingCell(null);
-                            }}
-                            decimalScale={4}
-                            fixedDecimalScale={false}
-                            allowNegative={false}
-                            autoFocus
-                            size="xs"
-                          />
-                        ) : (
-                          <Text
-                            size="sm"
-                            ta="right"
-                            fw={500}
-                            style={{ cursor: "pointer" }}
-                          >
-                            {formatCurrency(
-                              getDisplayValue(record, "rate") as number
-                            )}
-                          </Text>
-                        )}
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="sm" ta="right" fw={600} c="green">
                           {formatCurrency(
-                            (getDisplayValue(record, "qty") as number) *
-                              (getDisplayValue(record, "rate") as number)
+                            getDisplayValue(record, "rate") as number
                           )}
                         </Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <ActionIcon
-                          variant="subtle"
-                          color="red"
-                          onClick={() => handleDelete(record.id)}
-                        >
-                          <IconTrash size={16} />
-                        </ActionIcon>
-                      </Table.Td>
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            </ScrollArea>
-
-            {totalPages > 1 && (
-              <Center>
-                <Pagination
-                  total={totalPages}
-                  value={activePage}
-                  onChange={handlePageChange}
-                  size="sm"
-                />
-              </Center>
-            )}
-          </Stack>
+                      )}
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm" ta="right" fw={600} c="green">
+                        {formatCurrency(
+                          (getDisplayValue(record, "qty") as number) *
+                            (getDisplayValue(record, "rate") as number)
+                        )}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <ActionIcon
+                        variant="subtle"
+                        color="red"
+                        onClick={() => handleDelete(record.id)}
+                      >
+                        <IconTrash size={16} />
+                      </ActionIcon>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </ScrollArea>
         </Card>
+        {totalPages > 1 && (
+          <Center>
+            <Pagination
+              total={totalPages}
+              value={activePage}
+              onChange={handlePageChange}
+              size="sm"
+            />
+          </Center>
+        )}
       </Stack>
 
       {/* Warning Modal for Unsaved Changes */}
