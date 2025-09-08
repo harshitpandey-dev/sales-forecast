@@ -118,14 +118,14 @@ export default function UploadPage() {
           console.log({ headers });
 
           const expectedHeaders = [
-            "date",
-            "invoice_number",
-            "customer",
-            "item",
-            "quantity",
-            "unit",
-            "rate",
-            "total_value",
+            "Date",
+            "Invoice Number",
+            "Customer",
+            "Item",
+            "Quantity",
+            "Unit",
+            "Rate",
+            "Total Value",
           ];
 
           // Check headers

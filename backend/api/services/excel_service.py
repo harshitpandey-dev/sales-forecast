@@ -40,7 +40,7 @@ class ExcelService:
         Returns:
             HttpResponse: Excel file response with protections and validations
         """
-        # Define template structure
+        # Define template structure with human-readable headers
         headers = [
             'date',           # A
             'invoice_number', # B 
@@ -51,6 +51,18 @@ class ExcelService:
             'rate',          # G
             'total_value'    # H
         ]
+        
+        # Human-readable header mapping
+        header_display_names = {
+            'date': 'Date',
+            'invoice_number': 'Invoice Number',
+            'customer': 'Customer',
+            'item': 'Item',
+            'quantity': 'Quantity',
+            'unit': 'Unit',
+            'rate': 'Rate',
+            'total_value': 'Total Value'
+        }
         
         # Sample data to show format
         sample_data = [
@@ -98,9 +110,10 @@ class ExcelService:
         metadata_sheet['A3'] = f"CREATED:{creation_time}"
         metadata_sheet['A4'] = f"MAX_ROWS:{ExcelService.MAX_ROWS}"
         
-        # Write headers
+        # Write headers with human-readable names
         for col_num, header in enumerate(headers, 1):
-            cell = worksheet.cell(row=1, column=col_num, value=header)
+            display_name = header_display_names.get(header, header.replace('_', ' ').title())
+            cell = worksheet.cell(row=1, column=col_num, value=display_name)
             
         # Add sample data
         for row_num, row_data in enumerate(sample_data, 2):
@@ -217,24 +230,20 @@ class ExcelService:
     
     @staticmethod
     def _protect_worksheet(worksheet):
-        """Protect worksheet while allowing data entry in specific cells"""
-        # Unlock data entry cells (B2:G10001) - excluding total_value column
+        """Minimal protection - only protect formulas, allow all data entry"""
+        # Keep total value column (H) with formulas but don't lock them
+        # This allows users to edit if needed but provides auto-calculation
         for row in range(2, ExcelService.MAX_ROWS + 2):
-            for col in range(1, 8):  # A to G
-                if col != 8:  # Skip total_value column (H)
-                    cell = worksheet.cell(row=row, column=col)
-                    cell.protection = Protection(locked=False)
+            cell = worksheet.cell(row=row, column=8)  # Column H
+            # Keep the formula but don't lock it
+            cell.protection = Protection(locked=False)
         
-        # Protect the sheet
-        worksheet.protection.sheet = True
-        worksheet.protection.password = "SalesForecast2024"
-        worksheet.protection.formatCells = False
-        worksheet.protection.formatColumns = False
-        worksheet.protection.formatRows = False
-        worksheet.protection.insertColumns = False
-        worksheet.protection.insertRows = False
-        worksheet.protection.deleteColumns = False
-        worksheet.protection.deleteRows = False
+        # Don't protect the sheet at all - this allows full user control
+        # Users can edit anything but the formulas provide helpful auto-calculation
+        worksheet.protection.sheet = False
+        
+        # Note: This provides maximum flexibility for users
+        # The template validation during upload will ensure data integrity
     
     @staticmethod
     def _create_instructions_sheet(workbook):
@@ -243,14 +252,14 @@ class ExcelService:
         
         instructions_data = [
             ['Field', 'Description', 'Format/Rules', 'Required', 'Example'],
-            ['date', 'Invoice/Sale date', 'YYYY-MM-DD, Not future dates', 'Yes', '2024-01-15'],
-            ['invoice_number', 'Invoice number', 'Text, can be empty', 'No', 'INV-001'],
-            ['customer', 'Customer company name', 'Text, case-insensitive matching', 'Yes', 'ABC Manufacturing'],
-            ['item', 'Product/Item name', 'Text, case-insensitive matching', 'Yes', 'Hex Bolt M8x40'],
-            ['quantity', 'Quantity sold', 'Positive whole number > 0', 'Yes', '1000'],
-            ['unit', 'Unit of measurement', 'Text (pcs, kg, ltr, etc.)', 'Yes', 'pcs'],
-            ['rate', 'Price per unit', 'Number ≥ 0', 'Yes', '2.50'],
-            ['total_value', 'Auto-calculated (quantity × rate)', 'Calculated automatically', 'Auto', '2500.00']
+            ['Date', 'Invoice/Sale date', 'YYYY-MM-DD, Not future dates', 'Yes', '2024-01-15'],
+            ['Invoice Number', 'Invoice number', 'Text, can be empty', 'No', 'INV-001'],
+            ['Customer', 'Customer company name', 'Text, case-insensitive matching', 'Yes', 'ABC Manufacturing'],
+            ['Item', 'Product/Item name', 'Text, case-insensitive matching', 'Yes', 'Hex Bolt M8x40'],
+            ['Quantity', 'Quantity sold', 'Positive whole number > 0', 'Yes', '1000'],
+            ['Unit', 'Unit of measurement', 'Text (pcs, kg, ltr, etc.)', 'Yes', 'pcs'],
+            ['Rate', 'Price per unit', 'Number ≥ 0', 'Yes', '2.50'],
+            ['Total Value', 'Auto-calculated (quantity × rate)', 'Calculated automatically', 'Auto', '2500.00']
         ]
         
         # Write instructions
@@ -276,19 +285,26 @@ class ExcelService:
             ['• Maximum 10,000 rows per upload'],
             ['• Only upload files downloaded from this system'],
             ['• Duplicate handling: Same (customer + item + invoice) will be overwritten if new data is complete'],
-            ['• All customer and item names are matched case-insensitively'],
+            ['• All customer and item names are matched case-insensitive'],
             ['• New customers and items will be created automatically'],
             ['• Date validation: Future dates beyond today will be rejected'],
             ['• Total value is auto-calculated (quantity × rate)'],
             ['• Processing is done in chunks for better performance'],
             ['• Error reports will be provided for any invalid rows'],
+            [''],
+            ['USAGE INSTRUCTIONS:'],
+            ['• You can freely edit all cells in columns A-G (Date through Rate)'],
+            ['• Column H (Total Value) auto-calculates when you enter Quantity and Rate'],
+            ['• Copy-paste operations work normally - no protection restrictions'],
+            ['• You can format cells, sort data, and use Excel features freely'],
+            ['• The template validation ensures data integrity during upload'],
             ['• Contact support if you need help with data formatting']
         ]
         
         start_row = len(instructions_data) + 3
         for row_num, info in enumerate(additional_info, start_row):
             cell = instructions_sheet.cell(row=row_num, column=1, value=info[0])
-            if info[0] == 'IMPORTANT NOTES:':
+            if info[0] in ['IMPORTANT NOTES:', 'USAGE INSTRUCTIONS:']:
                 cell.font = Font(bold=True, color='FF0000')
     
     @staticmethod
@@ -383,6 +399,58 @@ class ExcelService:
             )
             
             logger.info(f"File read completed in {(timezone.now() - start_time).total_seconds():.2f}s. Rows: {len(df)}")
+            logger.info(f"Original columns from Excel file: {list(df.columns)}")
+            
+            # Validate headers - accept both field names and display names
+            expected_headers = ['date', 'invoice_number', 'customer', 'item', 'quantity', 'unit', 'rate', 'total_value']
+            display_to_field_mapping = {
+                'Date': 'date',
+                'Invoice Number': 'invoice_number', 
+                'Customer': 'customer',
+                'Item': 'item',
+                'Quantity': 'quantity',
+                'Unit': 'unit',
+                'Rate': 'rate',
+                'Total Value': 'total_value'
+            }
+            
+            # Convert display names to field names if needed
+            current_columns = list(df.columns)
+            normalized_columns = {}
+            
+            logger.info(f"Original columns from Excel: {current_columns}")
+            
+            for col in current_columns:
+                # Check if it's a display name that needs mapping
+                if col in display_to_field_mapping:
+                    normalized_columns[col] = display_to_field_mapping[col]
+                # Check if it's already a field name
+                elif col in expected_headers:
+                    normalized_columns[col] = col
+                else:
+                    # Try to match case-insensitive
+                    col_lower = col.lower().strip()
+                    for field in expected_headers:
+                        if field.lower().replace('_', ' ') == col_lower or field.lower() == col_lower:
+                            normalized_columns[col] = field
+                            break
+            
+            logger.info(f"Column mapping: {normalized_columns}")
+            
+            # Rename columns to field names
+            df = df.rename(columns=normalized_columns)
+            
+            logger.info(f"Columns after rename: {list(df.columns)}")
+            
+            # Check for missing headers after normalization
+            missing_headers = [h for h in expected_headers if h not in df.columns]
+            
+            if missing_headers:
+                return {
+                    'success': False,
+                    'error': f'Missing required columns: {", ".join(missing_headers)}',
+                    'data': []
+                }
             
             # Filter out completely empty rows (where all essential fields are empty/NaN)
             # Essential fields: date, customer, item, quantity (these should have data for a valid row)
@@ -416,17 +484,6 @@ class ExcelService:
                 return {
                     'success': False,
                     'error': f'File exceeds maximum row limit of {ExcelService.MAX_ROWS}. Found {len(df)} rows.',
-                    'data': []
-                }
-            
-            # Validate headers
-            expected_headers = ['date', 'invoice_number', 'customer', 'item', 'quantity', 'unit', 'rate', 'total_value']
-            missing_headers = [h for h in expected_headers if h not in df.columns]
-            
-            if missing_headers:
-                return {
-                    'success': False,
-                    'error': f'Missing required columns: {", ".join(missing_headers)}',
                     'data': []
                 }
             
