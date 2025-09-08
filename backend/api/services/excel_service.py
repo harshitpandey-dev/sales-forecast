@@ -179,17 +179,17 @@ class ExcelService:
         worksheet.add_data_validation(date_validation)
         date_validation.add(f"A2:A{ExcelService.MAX_ROWS + 1}")
         
-        # Quantity validation (E2:E10001) - positive numbers only
+        # Quantity validation (E2:E10001) - positive integers only
         qty_validation = DataValidation(
-            type="decimal",
+            type="whole",  # Changed from "decimal" to "whole" for integers
             operator="greaterThan",
             formula1=0,
             allow_blank=False,
             showErrorMessage=True,
             errorTitle="Invalid Quantity",
-            error="Quantity must be greater than 0",
+            error="Quantity must be a positive whole number (integer)",
             promptTitle="Quantity",
-            prompt="Enter a positive number"
+            prompt="Enter a positive whole number"
         )
         worksheet.add_data_validation(qty_validation)
         qty_validation.add(f"E2:E{ExcelService.MAX_ROWS + 1}")
@@ -247,7 +247,7 @@ class ExcelService:
             ['invoice_number', 'Invoice number', 'Text, can be empty', 'No', 'INV-001'],
             ['customer', 'Customer company name', 'Text, case-insensitive matching', 'Yes', 'ABC Manufacturing'],
             ['item', 'Product/Item name', 'Text, case-insensitive matching', 'Yes', 'Hex Bolt M8x40'],
-            ['quantity', 'Quantity sold', 'Positive number > 0', 'Yes', '1000'],
+            ['quantity', 'Quantity sold', 'Positive whole number > 0', 'Yes', '1000'],
             ['unit', 'Unit of measurement', 'Text (pcs, kg, ltr, etc.)', 'Yes', 'pcs'],
             ['rate', 'Price per unit', 'Number ≥ 0', 'Yes', '2.50'],
             ['total_value', 'Auto-calculated (quantity × rate)', 'Calculated automatically', 'Auto', '2500.00']
@@ -642,7 +642,7 @@ class ExcelService:
             cleaned_item = ExcelService._clean_string(item_name)
             data['item'] = cleaned_item
         
-        # 5. Quantity validation (positive number)
+        # 5. Quantity validation (positive integer)
         try:
             if pd.isna(row['quantity']):
                 errors.append("Quantity is required")
@@ -650,8 +650,10 @@ class ExcelService:
                 quantity = Decimal(str(row['quantity']))
                 if quantity <= 0:
                     errors.append("Quantity must be greater than 0")
+                elif quantity != int(quantity):
+                    errors.append("Quantity must be a whole number (integer)")
                 else:
-                    data['quantity'] = quantity
+                    data['quantity'] = int(quantity)  # Convert to integer
         except (InvalidOperation, ValueError):
             errors.append("Invalid quantity format")
         

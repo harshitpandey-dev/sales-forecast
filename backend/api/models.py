@@ -66,7 +66,7 @@ class HistoricalSales(models.Model):
     customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='historical_sales')
     date = models.DateField()
     inv_no = models.CharField(max_length=100, blank=True, null=True)
-    qty = models.DecimalField(max_digits=15, decimal_places=3)
+    qty = models.PositiveIntegerField()  # Changed from DecimalField to PositiveIntegerField
     unit = models.CharField(max_length=50, default='pcs')
     rate = models.DecimalField(max_digits=15, decimal_places=2)
     total_value = models.DecimalField(max_digits=15, decimal_places=2)
@@ -92,11 +92,11 @@ class ForecastResult(models.Model):
     customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='forecast_results')
     
     forecast_month = models.DateField()  # first day of forecast month
-    predicted_quantity = models.DecimalField(max_digits=15, decimal_places=3)
+    predicted_quantity = models.PositiveIntegerField()  # Changed from DecimalField to PositiveIntegerField
     predicted_value = models.DecimalField(max_digits=15, decimal_places=2)
     
     # Edit fields for user modifications
-    edited_quantity = models.DecimalField(max_digits=15, decimal_places=3, null=True, blank=True)
+    edited_quantity = models.PositiveIntegerField(null=True, blank=True)  # Changed from DecimalField to PositiveIntegerField
     edited_value = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
     is_edited_by_user = models.BooleanField(default=False)
     

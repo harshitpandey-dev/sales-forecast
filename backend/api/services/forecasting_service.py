@@ -224,8 +224,8 @@ class ForecastingService:
             # Predict quantity
             predicted_qty = qty_model.predict([[future_time_index]])[0]
             
-            # Ensure non-negative predictions
-            predicted_qty = max(0, predicted_qty)
+            # Ensure non-negative predictions and round to integer
+            predicted_qty = max(0, round(predicted_qty))
             
             # Calculate predicted value using latest rate
             predicted_value = predicted_qty * latest_rate
@@ -234,7 +234,7 @@ class ForecastingService:
                 'item_id': item_id,
                 'customer_id': customer_id,
                 'forecast_month': future_month.to_timestamp().date(),
-                'predicted_quantity': predicted_qty,
+                'predicted_quantity': int(predicted_qty),  # Ensure integer
                 'predicted_value': predicted_value,
                 'history_months_used': history_months_used,
                 'rate_reference_date': rate_reference_date,
@@ -265,8 +265,8 @@ class ForecastingService:
         Returns:
             list: List of forecast dictionaries
         """
-        # Calculate average quantity
-        avg_qty = data['qty'].mean()
+        # Calculate average quantity and round to integer
+        avg_qty = int(round(data['qty'].mean()))
         
         # Generate forecasts
         forecasts = []
@@ -282,7 +282,7 @@ class ForecastingService:
                 'item_id': item_id,
                 'customer_id': customer_id,
                 'forecast_month': future_month.to_timestamp().date(),
-                'predicted_quantity': avg_qty,
+                'predicted_quantity': avg_qty,  # Already integer
                 'predicted_value': predicted_value,
                 'history_months_used': history_months_used,
                 'rate_reference_date': rate_reference_date,

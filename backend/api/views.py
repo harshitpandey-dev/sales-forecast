@@ -264,6 +264,16 @@ class ForecastResultUpdateView(generics.RetrieveUpdateAPIView):
         allowed_fields = ['edited_quantity', 'edited_value']
         update_data = {k: v for k, v in request.data.items() if k in allowed_fields}
         
+        # Ensure edited_quantity is an integer if provided
+        if 'edited_quantity' in update_data and update_data['edited_quantity'] is not None:
+            try:
+                update_data['edited_quantity'] = int(round(float(update_data['edited_quantity'])))
+            except (ValueError, TypeError):
+                return Response(
+                    {"error": "edited_quantity must be a valid integer"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
         serializer = self.get_serializer(instance, data=update_data, partial=partial)
         serializer.is_valid(raise_exception=True)
         self.perform_update(serializer)

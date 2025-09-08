@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Container,
   Grid,
@@ -39,7 +39,7 @@ import {
 } from "recharts";
 import { notifications } from "@mantine/notifications";
 import { forecastService } from "../services";
-import ForecastDataTable from "../components/forecast/ForecastDataTable";
+import { RenderTable } from "../components/forecast/RenderTable";
 import type {
   ForecastResult,
   ItemForecastAnalytics,
@@ -81,13 +81,6 @@ export default function ForecastsPage() {
     value: string;
   }>({ type: "item", value: "" });
 
-  // Default filters for the table components
-  const defaultFilters = {
-    customer: "all",
-    item: "all",
-    dateRange: { start: null as string | null, end: null as string | null },
-  };
-
   // State for customer item requirements tab
   const [selectedCustomerForRequirements, setSelectedCustomerForRequirements] =
     useState<string>("all");
@@ -117,29 +110,193 @@ export default function ForecastsPage() {
       unit: sale.unit || "Pieces",
     }));
 
-  const itemForecasts = forecasts
-    .filter((f) => f?.item_name && f?.forecast_month)
-    .map((forecast) => ({
-      item: forecast.item_name,
-      month: forecast.forecast_month?.substring(0, 7) || "",
-      predicted_qty: forecast.final_quantity || 0,
-      adjustment_factor: 1.0,
-      forecast_type: "item" as const,
-      confidence: 0.8,
-      trend: "stable" as const,
-    }));
+  // Handle cell edit for forecast data
+  const handleCellEdit = async (row: any, field: string, value: number) => {
+    try {
+      const month = field; // field is already in the correct format (YYYY-MM)
+      const isItemTable = activeTab === "item-forecasts";
 
-  const customerForecasts = forecasts
-    .filter((f) => f?.customer_name && f?.forecast_month)
-    .map((forecast) => ({
-      customer_name: forecast.customer_name,
-      month: forecast.forecast_month?.substring(0, 7) || "",
-      predicted_value: forecast.final_value || 0,
-      adjustment_factor: 1.0,
-      forecast_type: "customer" as const,
-      confidence: 0.8,
-      trend: "stable" as const,
-    }));
+      let forecastsToUpdate: ForecastResult[] = [];
+
+      if (isItemTable) {
+        // For item table, when a specific customer is selected
+        if (selectedCustomerForRequirements !== "all") {
+          const forecast = forecasts.find((f: any) => {
+            return (
+              f.item_name === row.name &&
+              f.customer_name === selectedCustomerForRequirements &&
+              f.forecast_month?.substring(0, 7) === month
+            );
+          });
+          if (forecast) forecastsToUpdate = [forecast];
+        } else {
+          throw new Error(
+            "Please select a specific customer to edit item forecasts"
+          );
+        }
+      } else {
+        // For customer table, find all forecasts for this customer-month combination
+        const forecasts_for_customer = forecasts.filter((f: any) => {
+          return (
+            f.customer_name === row.customer &&
+            f.forecast_month?.substring(0, 7) === month
+          );
+        });
+
+        if (forecasts_for_customer.length === 1) {
+          forecastsToUpdate = forecasts_for_customer;
+        } else if (forecasts_for_customer.length > 1) {
+          forecastsToUpdate = [forecasts_for_customer[0]];
+          notifications.show({
+            title: "Multiple Items Found",
+            message:
+              "Multiple items found for this customer-month. Only the first item was updated.",
+            color: "orange",
+          });
+        }
+      }
+
+      if (forecastsToUpdate.length === 0) {
+        throw new Error("No matching forecast found to update");
+      }
+
+      // Update each forecast
+      for (const forecast of forecastsToUpdate) {
+        if (forecast && forecast.id) {
+          const updateData = isItemTable
+            ? { edited_quantity: Number(value) }
+            : { edited_value: Number(value) };
+
+          await forecastService.updateForecastResult(forecast.id, updateData);
+        }
+      }
+
+      notifications.show({
+        title: "Forecast Updated",
+        message: `${isItemTable ? "Quantity" : "Value"} updated successfully`,
+        color: "green",
+      });
+
+      // Refresh data in background
+      setTimeout(() => refreshForecasts(), 100);
+    } catch (error: any) {
+      console.error("Error updating forecast:", error);
+      notifications.show({
+        title: "Update Failed",
+        message: error.message || "Failed to update forecast",
+        color: "red",
+      });
+    }
+  };
+
+  // Process data for item table
+  const itemTableData = useMemo(() => {
+    const itemData: Record<string, any> = {};
+
+    // Apply customer filter to sales data
+    const filteredSales = salesData.filter((record) => {
+      if (
+        selectedCustomerForRequirements !== "all" &&
+        record.customer_name !== selectedCustomerForRequirements
+      )
+        return false;
+      return true;
+    });
+
+    // Process historical sales data
+    filteredSales.forEach((record) => {
+      const month = record.date.substring(0, 7);
+      if (!itemData[record.item]) {
+        itemData[record.item] = {
+          name: record.item,
+          customer: record.customer_name,
+          unit: record.unit || "Pieces",
+          total_forecast: 0,
+        };
+      }
+      if (!itemData[record.item][month]) {
+        itemData[record.item][month] = 0;
+      }
+      itemData[record.item][month] += record.qty;
+    });
+
+    // Process forecast data
+    forecasts.forEach((forecast) => {
+      if (!forecast?.item_name || !forecast?.forecast_month) return;
+
+      const item = forecast.item_name;
+      const month = forecast.forecast_month.substring(0, 7);
+
+      // Apply customer filter to forecasts
+      if (
+        selectedCustomerForRequirements !== "all" &&
+        forecast.customer_name !== selectedCustomerForRequirements
+      )
+        return;
+
+      if (!itemData[item]) {
+        itemData[item] = {
+          name: item,
+          customer: forecast.customer_name,
+          unit: "Pieces",
+          total_forecast: 0,
+        };
+      }
+
+      if (!itemData[item][`forecast_${month}`]) {
+        itemData[item][`forecast_${month}`] = 0;
+      }
+
+      itemData[item][`forecast_${month}`] += forecast.final_quantity || 0;
+      itemData[item].total_forecast += forecast.final_quantity || 0;
+    });
+
+    return Object.values(itemData);
+  }, [salesData, forecasts, selectedCustomerForRequirements]);
+
+  // Process data for customer table
+  const customerTableData = useMemo(() => {
+    const customerData: Record<string, any> = {};
+
+    // Process historical sales data
+    salesData.forEach((record) => {
+      const month = record.date.substring(0, 7);
+      if (!customerData[record.customer_name]) {
+        customerData[record.customer_name] = {
+          customer: record.customer_name,
+          total_forecast: 0,
+        };
+      }
+      if (!customerData[record.customer_name][month]) {
+        customerData[record.customer_name][month] = 0;
+      }
+      customerData[record.customer_name][month] += record.qty * record.rate;
+    });
+
+    // Process forecast data
+    forecasts.forEach((forecast) => {
+      if (!forecast?.customer_name || !forecast?.forecast_month) return;
+
+      const customer = forecast.customer_name;
+      const month = forecast.forecast_month.substring(0, 7);
+
+      if (!customerData[customer]) {
+        customerData[customer] = {
+          customer: customer,
+          total_forecast: 0,
+        };
+      }
+
+      if (!customerData[customer][`forecast_${month}`]) {
+        customerData[customer][`forecast_${month}`] = 0;
+      }
+
+      customerData[customer][`forecast_${month}`] += forecast.final_value || 0;
+      customerData[customer].total_forecast += forecast.final_value || 0;
+    });
+
+    return Object.values(customerData);
+  }, [salesData, forecasts]);
 
   // Component for Items Forecast Table
   const ItemsForecastTable = () => {
@@ -168,24 +325,17 @@ export default function ForecastsPage() {
               searchable
             />
           </Group>
-          <ForecastDataTable
-            salesData={salesData}
-            itemForecasts={itemForecasts}
-            customerForecasts={[]}
-            forecasts={forecasts}
-            filters={defaultFilters}
-            onForecastUpdate={loadData}
-            showOnlyItems={true}
-            customerFilter={selectedCustomerForRequirements}
-            onCustomerFilterChange={setSelectedCustomerForRequirements}
-            uniqueCustomers={uniqueCustomers}
+          <RenderTable
+            data={itemTableData}
+            isItemTable={true}
+            isEditable={selectedCustomerForRequirements !== "all"}
+            onCellEdit={handleCellEdit}
           />
         </Stack>
       </div>
     );
   };
 
-  // Component for Customer Revenue Forecast Table
   const CustomerRevenueForecastTable = () => {
     return (
       <div style={{ height: "600px" }}>
@@ -193,14 +343,10 @@ export default function ForecastsPage() {
           <Title order={3} c="dark">
             Customer Revenue Forecast
           </Title>
-          <ForecastDataTable
-            salesData={salesData}
-            itemForecasts={[]}
-            customerForecasts={customerForecasts}
-            forecasts={forecasts}
-            filters={defaultFilters}
-            onForecastUpdate={loadData}
-            showOnlyCustomers={true}
+          <RenderTable
+            data={customerTableData}
+            isItemTable={false}
+            isEditable={false}
           />
         </Stack>
       </div>
@@ -247,6 +393,17 @@ export default function ForecastsPage() {
       setHistoricalSales([]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Efficient update function that doesn't show loading overlay
+  const refreshForecasts = async () => {
+    try {
+      const forecastResults = await forecastService.getForecastResults();
+      setForecasts(forecastResults || []);
+    } catch (err: any) {
+      console.error("Error refreshing forecasts:", err);
+      // Don't show error for background refresh
     }
   };
 
