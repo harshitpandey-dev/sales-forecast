@@ -4,19 +4,19 @@
 services:
   backend:
     build: ./backend
-    command: gunicorn salesforecast.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 120
+    command: gunicorn salesforecast.wsgi:application --bind 0.0.0.0:8090 --workers 3 --timeout 120
     volumes:
       - ./backend/media:/app/media
       - ./backend/staticfiles:/app/staticfiles
     ports:
-      - "8000:8000"
+      - "8090:8090"
     env_file:
-      - .env.production
+      - .env
     environment:
       - DEBUG=0
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health/"]
+      test: ["CMD", "curl", "-f", "http://localhost:8090/api/health/"]
       interval: 30s
       timeout: 10s
       retries: 3

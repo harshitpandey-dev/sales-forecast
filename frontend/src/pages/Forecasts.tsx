@@ -39,7 +39,7 @@ import {
 } from "recharts";
 import { notifications } from "@mantine/notifications";
 import { forecastService } from "../services";
-import ForecastDataTable from "../components/ForecastDataTable";
+import ForecastDataTable from "../components/forecast/ForecastDataTable";
 import type {
   ForecastResult,
   ItemForecastAnalytics,
