@@ -13,6 +13,7 @@ import io
 import logging
 import uuid
 import hashlib
+from .s3_service import s3_service
 import json
 import os
 from ..models import (
@@ -789,17 +790,30 @@ class ExcelService:
     
     @staticmethod
     def _store_uploaded_file(file, user, audit_log_id):
-        """Store uploaded file for future reference"""
+        """Store uploaded file for future reference using S3 or local storage"""
         try:
             # Create file path
             timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
             filename = f"uploads/{user.company.id}/{timestamp}_{audit_log_id}_{file.name}"
             
-            # Save file
+            # Get file content
             file.seek(0)
-            file_path = default_storage.save(filename, ContentFile(file.read()))
+            file_content = file.read()
             
-            return file_path
+            # Store using S3 service
+            success, stored_path, error = s3_service.store_file(
+                file_content=file_content,
+                file_path=filename,
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            )
+            
+            if success:
+                logger.info(f"File stored successfully: {stored_path}")
+                return stored_path
+            else:
+                logger.error(f"Failed to store file: {error}")
+                return None
+                
         except Exception as e:
             logger.error(f"Error storing uploaded file: {e}")
             return None
@@ -889,78 +903,31 @@ class ExcelService:
             if not error_logs.exists():
                 return HttpResponse("No errors found for this upload", status=404)
             
-            # Prepare error data
-            error_data = []
-            for error_log in error_logs:
-                row_data = error_log.row_data or {}
-                
-                # Clean row data to handle NaT and other non-serializable values
-                cleaned_row_data = {}
-                for key, value in row_data.items():
-                    if pd.isna(value):
-                        cleaned_row_data[key] = ''
-                    elif hasattr(value, 'isoformat'):
-                        cleaned_row_data[key] = value.isoformat()
-                    else:
-                        cleaned_row_data[key] = str(value) if value is not None else ''
-                
-                error_data.append({
-                    'Row Number': error_log.row_number,
-                    'Error Reason': error_log.error_reason,
-                    'Date': cleaned_row_data.get('date', ''),
-                    'Invoice Number': cleaned_row_data.get('invoice_number', ''),
-                    'Customer': cleaned_row_data.get('customer', ''),
-                    'Item': cleaned_row_data.get('item', ''),
-                    'Quantity': cleaned_row_data.get('quantity', ''),
-                    'Unit': cleaned_row_data.get('unit', ''),
-                    'Rate': cleaned_row_data.get('rate', ''),
-                    'Total Value': cleaned_row_data.get('total_value', '')
-                })
-            
-            # Create Excel response
-            df = pd.DataFrame(error_data)
-            output = io.BytesIO()
-            
-            with pd.ExcelWriter(output, engine='openpyxl') as writer:
-                df.to_excel(writer, sheet_name='Error Report', index=False)
-                
-                # Format the sheet
-                workbook = writer.book
-                worksheet = writer.sheets['Error Report']
-                
-                # Format headers
-                header_font = Font(bold=True, color='FFFFFF')
-                header_fill = PatternFill(start_color='DC3545', end_color='DC3545', fill_type='solid')
-                
-                for col_num in range(1, len(df.columns) + 1):
-                    cell = worksheet.cell(row=1, column=col_num)
-                    cell.font = header_font
-                    cell.fill = header_fill
-                
-                # Auto-adjust column widths
-                for col in worksheet.columns:
-                    max_length = 0
-                    column = col[0].column_letter
-                    for cell in col:
-                        try:
-                            if len(str(cell.value)) > max_length:
-                                max_length = len(str(cell.value))
-                        except:
-                            pass
-                    adjusted_width = min(max_length + 2, 50)
-                    worksheet.column_dimensions[column].width = adjusted_width
-            
-            output.seek(0)
+            # Generate error report content
+            error_report_content = ExcelService._generate_error_report_content(error_logs)
             
             # Create response
             response = HttpResponse(
-                output.getvalue(),
+                error_report_content,
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
             
             timestamp = audit_log.created_at.strftime('%Y%m%d_%H%M%S')
             filename = f"error_report_{timestamp}.xlsx"
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            
+            # Optionally store error report in S3 for future reference
+            try:
+                error_report_path = f"error_reports/{user.company.id}/{timestamp}_{audit_log_id}_error_report.xlsx"
+                success, stored_path, error = s3_service.store_file(
+                    file_content=error_report_content,
+                    file_path=error_report_path,
+                    content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                )
+                if success:
+                    logger.info(f"Error report stored for future reference: {stored_path}")
+            except Exception as e:
+                logger.warning(f"Failed to store error report in storage: {e}")
             
             return response
             
@@ -969,6 +936,81 @@ class ExcelService:
         except Exception as e:
             logger.error(f"Error generating error report: {e}")
             return HttpResponse("Error generating error report", status=500)
+    
+    @staticmethod
+    def _generate_error_report_content(error_logs):
+        """
+        Generate Excel content for error report
+        
+        Args:
+            error_logs: QuerySet of UploadErrorLog objects
+            
+        Returns:
+            bytes: Excel file content
+        """
+        # Prepare error data
+        error_data = []
+        for error_log in error_logs:
+            row_data = error_log.row_data or {}
+            
+            # Clean row data to handle NaT and other non-serializable values
+            cleaned_row_data = {}
+            for key, value in row_data.items():
+                if pd.isna(value):
+                    cleaned_row_data[key] = ''
+                elif hasattr(value, 'isoformat'):
+                    cleaned_row_data[key] = value.isoformat()
+                else:
+                    cleaned_row_data[key] = str(value) if value is not None else ''
+            
+            error_data.append({
+                'Row Number': error_log.row_number,
+                'Error Reason': error_log.error_reason,
+                'Date': cleaned_row_data.get('date', ''),
+                'Invoice Number': cleaned_row_data.get('invoice_number', ''),
+                'Customer': cleaned_row_data.get('customer', ''),
+                'Item': cleaned_row_data.get('item', ''),
+                'Quantity': cleaned_row_data.get('quantity', ''),
+                'Unit': cleaned_row_data.get('unit', ''),
+                'Rate': cleaned_row_data.get('rate', ''),
+                'Total Value': cleaned_row_data.get('total_value', '')
+            })
+        
+        # Create Excel response
+        df = pd.DataFrame(error_data)
+        output = io.BytesIO()
+        
+        with pd.ExcelWriter(output, engine='openpyxl') as writer:
+            df.to_excel(writer, sheet_name='Error Report', index=False)
+            
+            # Format the sheet
+            workbook = writer.book
+            worksheet = writer.sheets['Error Report']
+            
+            # Format headers
+            header_font = Font(bold=True, color='FFFFFF')
+            header_fill = PatternFill(start_color='DC3545', end_color='DC3545', fill_type='solid')
+            
+            for col_num in range(1, len(df.columns) + 1):
+                cell = worksheet.cell(row=1, column=col_num)
+                cell.font = header_font
+                cell.fill = header_fill
+            
+            # Auto-adjust column widths
+            for col in worksheet.columns:
+                max_length = 0
+                column = col[0].column_letter
+                for cell in col:
+                    try:
+                        if len(str(cell.value)) > max_length:
+                            max_length = len(str(cell.value))
+                    except:
+                        pass
+                adjusted_width = min(max_length + 2, 50)
+                worksheet.column_dimensions[column].width = adjusted_width
+        
+        output.seek(0)
+        return output.getvalue()
     
     @staticmethod
     def download_original_file(audit_log_id, user):
@@ -991,12 +1033,12 @@ class ExcelService:
             if not audit_log.file_path:
                 return HttpResponse("Original file not available", status=404)
             
-            # Check if file exists
-            if not default_storage.exists(audit_log.file_path):
-                return HttpResponse("Original file not found", status=404)
+            # Check if file exists and retrieve it using S3 service
+            success, file_content, error = s3_service.retrieve_file(audit_log.file_path)
             
-            # Read file
-            file_content = default_storage.open(audit_log.file_path).read()
+            if not success:
+                logger.error(f"Failed to retrieve file {audit_log.file_path}: {error}")
+                return HttpResponse("Original file not found", status=404)
             
             # Create response
             response = HttpResponse(

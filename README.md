@@ -9,6 +9,7 @@ A comprehensive sales forecasting platform with AI-powered predictions, built wi
 - **Multi-tenant Architecture**: Company-based data isolation
 - **JWT Authentication**: Secure token-based authentication
 - **Excel Processing**: Upload and parse sales data from Excel files
+- **S3 File Storage**: Optional AWS S3 integration for scalable file storage
 - **AI Forecasting**: Linear regression-based sales forecasting using scikit-learn
 - **RESTful API**: Paginated REST API with 100 records per page
 - **Audit Logging**: Complete upload and error tracking
@@ -140,6 +141,26 @@ docker-compose exec backend python manage.py seed_db
 - **Frontend**: http://localhost:3000
 - **Backend API**: http://localhost:8000/api/
 - **Django Admin**: http://localhost:8000/admin/
+
+### 6. S3 File Storage Configuration (Optional)
+
+For scalable file storage, configure AWS S3 integration:
+
+```bash
+# Add to your .env file
+USE_S3=true
+AWS_ACCESS_KEY_ID=your_access_key
+AWS_SECRET_ACCESS_KEY=your_secret_key
+AWS_STORAGE_BUCKET_NAME=your_bucket_name
+AWS_S3_REGION_NAME=us-east-1
+```
+
+**Benefits of S3 Integration:**
+
+- Unlimited file storage capacity
+- 99.999999999% durability
+- Multi-instance file accessibility
+- Cost-effective pay-as-you-use pricing
 
 ### Default Login Credentials
 

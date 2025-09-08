@@ -29,6 +29,7 @@ import {
   IconFileCheck,
   IconFileX,
   IconFileText,
+  IconFile,
 } from "@tabler/icons-react";
 import { useAuth } from "../store/AuthContext";
 import * as XLSX from "xlsx";
@@ -357,6 +358,37 @@ export default function UploadPage() {
         icon: <IconX size={16} />,
       });
       console.error("Error downloading error report:", error);
+    }
+  };
+
+  const downloadOriginalFile = async (uploadId: number) => {
+    if (!accessToken) {
+      notifications.show({
+        title: "Authentication Required",
+        message: "Please log in to download files.",
+        color: "red",
+        icon: <IconX size={16} />,
+      });
+      return;
+    }
+
+    try {
+      await uploadService.downloadOriginalFile(uploadId);
+
+      notifications.show({
+        title: "Original File Downloaded",
+        message: "Original Excel file has been downloaded successfully",
+        color: "green",
+        icon: <IconCheck size={16} />,
+      });
+    } catch (error) {
+      notifications.show({
+        title: "Download Failed",
+        message: "Error downloading original file. Please try again.",
+        color: "red",
+        icon: <IconX size={16} />,
+      });
+      console.error("Error downloading original file:", error);
     }
   };
 
@@ -821,12 +853,24 @@ export default function UploadPage() {
                       </Table.Td>
                       <Table.Td>
                         <Group gap="xs">
+                          {upload.has_original_file && (
+                            <ActionIcon
+                              variant="outline"
+                              size="sm"
+                              onClick={() => downloadOriginalFile(upload.id)}
+                              title="Download Original File"
+                              color="blue"
+                            >
+                              <IconFile size={14} />
+                            </ActionIcon>
+                          )}
                           {upload.rejected_rows > 0 && (
                             <ActionIcon
                               variant="outline"
                               size="sm"
                               onClick={() => downloadErrorReport(upload.id)}
                               title="Download Error Report"
+                              color="red"
                             >
                               <IconDownload size={14} />
                             </ActionIcon>

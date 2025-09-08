@@ -34,6 +34,7 @@ export interface UploadHistory {
   total_rows: number;
   accepted_rows: number;
   rejected_rows: number;
+  has_original_file: boolean;
 }
 
 export interface UploadError {
@@ -140,6 +141,21 @@ class UploadService {
     } catch (error: any) {
       console.error("Error downloading error report:", error);
       throw new Error("Failed to download error report");
+    }
+  }
+
+  /**
+   * Download original uploaded Excel file
+   */
+  async downloadOriginalFile(uploadId: number): Promise<void> {
+    try {
+      await apiUtils.downloadFile(
+        `/upload/original/${uploadId}/download/`,
+        `original_file_${uploadId}.xlsx`
+      );
+    } catch (error: any) {
+      console.error("Error downloading original file:", error);
+      throw new Error("Failed to download original file");
     }
   }
 

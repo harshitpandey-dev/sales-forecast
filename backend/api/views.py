@@ -7,6 +7,7 @@ from django.contrib.auth import authenticate
 from django.db.models import Q, Sum, Count
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
+from django.conf import settings
 from datetime import datetime, timedelta
 import logging
 
@@ -476,7 +477,8 @@ class UploadSummaryView(APIView):
                 'user': summary.user.username,
                 'total_rows': summary.total_rows,
                 'accepted_rows': summary.accepted_rows,
-                'rejected_rows': summary.rejected_rows
+                'rejected_rows': summary.rejected_rows,
+                'has_original_file': bool(summary.file_path)
             })
         
         return Response({
@@ -536,4 +538,69 @@ class UploadErrorDownloadView(APIView):
             logger.error(f"Error downloading error report: {e}")
             return Response({
                 'error': 'Failed to generate error report'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class UploadOriginalFileDownloadView(APIView):
+    """Download original uploaded Excel file"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, upload_id):
+        try:
+            return ExcelService.download_original_file(upload_id, request.user)
+        except Exception as e:
+            logger.error(f"Error downloading original file: {e}")
+            return Response({
+                'error': 'Failed to download original file'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class StorageStatusView(APIView):
+    """View storage configuration and file statistics"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from .services.s3_service import s3_service
+        
+        try:
+            # Get storage configuration info
+            storage_info = {
+                's3_enabled': s3_service.is_s3_enabled(),
+                'storage_type': 's3' if s3_service.is_s3_enabled() else 'local',
+                'bucket_name': getattr(settings, 'AWS_STORAGE_BUCKET_NAME', None) if s3_service.is_s3_enabled() else None,
+                'region': getattr(settings, 'AWS_S3_REGION_NAME', 'us-east-1') if s3_service.is_s3_enabled() else None
+            }
+            
+            # Get file statistics for the user's company
+            upload_logs = UploadAuditLog.objects.filter(
+                company=request.user.company,
+                file_path__isnull=False
+            ).exclude(file_path='')
+            
+            total_files = upload_logs.count()
+            files_with_path = upload_logs.filter(file_path__isnull=False).exclude(file_path='').count()
+            
+            # Check how many files exist in storage
+            existing_files = 0
+            for upload_log in upload_logs[:100]:  # Limit to 100 for performance
+                if s3_service.file_exists(upload_log.file_path):
+                    existing_files += 1
+            
+            file_stats = {
+                'total_uploads': total_files,
+                'files_with_path': files_with_path,
+                'files_checked': min(100, total_files),
+                'existing_files': existing_files
+            }
+            
+            return Response({
+                'storage_info': storage_info,
+                'file_statistics': file_stats
+            })
+            
+        except Exception as e:
+            logger.error(f"Error getting storage status: {e}")
+            return Response({
+                'error': 'Failed to get storage status',
+                'detail': str(e)
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
