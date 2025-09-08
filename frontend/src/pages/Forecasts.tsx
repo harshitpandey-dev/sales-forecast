@@ -931,26 +931,24 @@ export default function ForecastsPage() {
 
       {/* Content Area */}
       <Box style={{ flex: 1, overflowY: "auto", padding: "1.5rem" }}>
-        <Container size="xl" px={0}>
-          {error && (
-            <Alert
-              variant="light"
-              color="red"
-              title="Error"
-              icon={<IconAlertCircle size={16} />}
-              mb="xl"
-              onClose={() => setError(null)}
-              withCloseButton
-            >
-              {error}
-            </Alert>
-          )}
+        {error && (
+          <Alert
+            variant="light"
+            color="red"
+            title="Error"
+            icon={<IconAlertCircle size={16} />}
+            mb="xl"
+            onClose={() => setError(null)}
+            withCloseButton
+          >
+            {error}
+          </Alert>
+        )}
 
-          {/* Tab Content */}
-          {activeTab === "analytics" && renderAnalytics()}
-          {activeTab === "item-forecasts" && <ItemsForecastTable />}
-          {activeTab === "customer-revenue" && <CustomerRevenueForecastTable />}
-        </Container>
+        {/* Tab Content */}
+        {activeTab === "analytics" && renderAnalytics()}
+        {activeTab === "item-forecasts" && <ItemsForecastTable />}
+        {activeTab === "customer-revenue" && <CustomerRevenueForecastTable />}
       </Box>
     </Box>
   );

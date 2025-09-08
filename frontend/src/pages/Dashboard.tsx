@@ -379,163 +379,154 @@ export default function Dashboard() {
         padding: "1rem",
       }}
     >
-      <Container size="xl" px="md">
-        <Stack gap="xl">
-          {/* Header */}
-          <Group justify="space-between" align="center">
-            <Stack gap="xs">
-              <Title order={1} c="dark" fw={700}>
-                Sales Dashboard
-              </Title>
-              <Text c="dimmed">
-                Welcome back, {user?.firstName}! Sales performance overview for
-                the selected period.
-              </Text>
-            </Stack>
-            <Group>
-              <SegmentedControl
-                value={timeframe}
-                onChange={setTimeframe}
-                data={[
-                  { label: "3M", value: "3months" },
-                  { label: "6M", value: "6months" },
-                  { label: "12M", value: "12months" },
-                ]}
-                bg="white"
-                style={{ boxShadow: "0 1px 3px 0 rgb(0 0 0 / 0.1)" }}
-              />
-              <Button
-                leftSection={<IconRefresh size={16} />}
-                variant="light"
-                loading={loading}
-                onClick={fetchDashboardData}
-              >
-                Refresh
-              </Button>
-            </Group>
-          </Group>
-
-          {/* Error Alert */}
-          {error && (
-            <Alert
-              icon={<IconAlertCircle size={16} />}
-              color="red"
-              variant="filled"
-              onClose={() => setError(null)}
-              withCloseButton
+      <Stack gap="xl">
+        {/* Header */}
+        <Group justify="space-between" align="center">
+          <Stack gap="xs">
+            <Title order={1} c="dark" fw={700}>
+              Sales Dashboard
+            </Title>
+            <Text c="dimmed">
+              Welcome back, {user?.firstName}! Sales performance overview for
+              the selected period.
+            </Text>
+          </Stack>
+          <Group>
+            <SegmentedControl
+              value={timeframe}
+              onChange={setTimeframe}
+              data={[
+                { label: "3M", value: "3months" },
+                { label: "6M", value: "6months" },
+                { label: "12M", value: "12months" },
+              ]}
+              bg="white"
+              style={{ boxShadow: "0 1px 3px 0 rgb(0 0 0 / 0.1)" }}
+            />
+            <Button
+              leftSection={<IconRefresh size={16} />}
+              variant="light"
+              loading={loading}
+              onClick={fetchDashboardData}
             >
-              {error}
-            </Alert>
-          )}
+              Refresh
+            </Button>
+          </Group>
+        </Group>
 
-          {/* Stats Overview */}
-          <DashboardStats
-            dashboardData={dashboardData}
-            loading={loading}
-            formatCurrency={formatCurrency}
-          />
+        {/* Error Alert */}
+        {error && (
+          <Alert
+            icon={<IconAlertCircle size={16} />}
+            color="red"
+            variant="filled"
+            onClose={() => setError(null)}
+            withCloseButton
+          >
+            {error}
+          </Alert>
+        )}
 
-          {/* Main Dashboard Layout */}
-          <Grid gutter="xl" style={{ minHeight: "600px" }}>
-            {/* Left Column - Charts */}
-            <Grid.Col span={{ base: 12, lg: 8 }}>
-              <Stack gap="md" h="100%">
-                {/* Sales Chart */}
-                <Box
-                  style={{
-                    boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
-                    padding: "1rem",
-                    borderRadius: 8,
-                  }}
-                >
-                  <Group justify="space-between" mb="xl">
-                    <Title
-                      order={4}
-                      c="dark"
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                      }}
-                    >
-                      <IconTrendingUp size={20} color="#8b5cf6" />
-                      Sales Trend
-                    </Title>
-                  </Group>
-                  <Box h={400}>
-                    {loading ? (
-                      <Stack gap="md" justify="center" h="100%">
-                        <Skeleton height={250} />
-                      </Stack>
-                    ) : dashboardData.salesTrend.length > 0 ? (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={dashboardData.salesTrend}>
-                          <CartesianGrid
-                            strokeDasharray="3 3"
-                            stroke="#e2e8f0"
-                          />
-                          <XAxis
-                            dataKey="month"
-                            stroke="#64748b"
-                            fontSize={12}
-                          />
-                          <YAxis
-                            stroke="#64748b"
-                            fontSize={12}
-                            tickFormatter={(value) =>
-                              `₹${(value / 1000).toFixed(0)}k`
-                            }
-                          />
-                          <Tooltip
-                            formatter={(value, name) => [
-                              name === "sales"
-                                ? formatCurrency(Number(value))
-                                : value,
-                              name === "sales"
-                                ? "Sales"
-                                : name === "quantity"
-                                ? "Quantity"
-                                : "Orders",
-                            ]}
-                          />
-                          <Line
-                            type="monotone"
-                            dataKey="sales"
-                            stroke="#8b5cf6"
-                            strokeWidth={3}
-                            dot={{ fill: "#8b5cf6", strokeWidth: 2, r: 4 }}
-                          />
-                          <Line
-                            type="monotone"
-                            dataKey="quantity"
-                            stroke="#10b981"
-                            strokeWidth={2}
-                            dot={{ fill: "#10b981", strokeWidth: 2, r: 3 }}
-                          />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    ) : (
-                      <Stack justify="center" align="center" h="100%">
-                        <Text size="sm" c="dimmed">
-                          No sales data available for the selected period
-                        </Text>
-                      </Stack>
-                    )}
-                  </Box>
+        {/* Stats Overview */}
+        <DashboardStats
+          dashboardData={dashboardData}
+          loading={loading}
+          formatCurrency={formatCurrency}
+        />
+
+        {/* Main Dashboard Layout */}
+        <Grid gutter="xl" style={{ minHeight: "600px" }}>
+          {/* Left Column - Charts */}
+          <Grid.Col span={{ base: 12, lg: 8 }}>
+            <Stack gap="md" h="100%">
+              {/* Sales Chart */}
+              <Box
+                style={{
+                  boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
+                  padding: "1rem",
+                  borderRadius: 8,
+                }}
+              >
+                <Group justify="space-between" mb="xl">
+                  <Title
+                    order={4}
+                    c="dark"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                    }}
+                  >
+                    <IconTrendingUp size={20} color="#8b5cf6" />
+                    Sales Trend
+                  </Title>
+                </Group>
+                <Box h={400}>
+                  {loading ? (
+                    <Stack gap="md" justify="center" h="100%">
+                      <Skeleton height={250} />
+                    </Stack>
+                  ) : dashboardData.salesTrend.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={dashboardData.salesTrend}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="month" stroke="#64748b" fontSize={12} />
+                        <YAxis
+                          stroke="#64748b"
+                          fontSize={12}
+                          tickFormatter={(value) =>
+                            `₹${(value / 1000).toFixed(0)}k`
+                          }
+                        />
+                        <Tooltip
+                          formatter={(value, name) => [
+                            name === "sales"
+                              ? formatCurrency(Number(value))
+                              : value,
+                            name === "sales"
+                              ? "Sales"
+                              : name === "quantity"
+                              ? "Quantity"
+                              : "Orders",
+                          ]}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="sales"
+                          stroke="#8b5cf6"
+                          strokeWidth={3}
+                          dot={{ fill: "#8b5cf6", strokeWidth: 2, r: 4 }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="quantity"
+                          stroke="#10b981"
+                          strokeWidth={2}
+                          dot={{ fill: "#10b981", strokeWidth: 2, r: 3 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <Stack justify="center" align="center" h="100%">
+                      <Text size="sm" c="dimmed">
+                        No sales data available for the selected period
+                      </Text>
+                    </Stack>
+                  )}
                 </Box>
-              </Stack>
-            </Grid.Col>
+              </Box>
+            </Stack>
+          </Grid.Col>
 
-            {/* Right Column - Top Items & Customers */}
-            <Grid.Col span={{ base: 12, lg: 4 }}>
-              <Stack gap="md" h="100%">
-                <TopItemsCard />
-                <TopCustomersCard />
-              </Stack>
-            </Grid.Col>
-          </Grid>
-        </Stack>
-      </Container>
+          {/* Right Column - Top Items & Customers */}
+          <Grid.Col span={{ base: 12, lg: 4 }}>
+            <Stack gap="md" h="100%">
+              <TopItemsCard />
+              <TopCustomersCard />
+            </Stack>
+          </Grid.Col>
+        </Grid>
+      </Stack>
     </Box>
   );
 }
