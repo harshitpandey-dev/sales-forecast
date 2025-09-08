@@ -95,7 +95,6 @@ export default function AppLayout({ children }: AppLayoutProps) {
                 alt="PFPL Logo"
                 w={collapsed ? 32 : 40}
                 h={collapsed ? 32 : 40}
-                radius="lg"
               />
               {!collapsed && (
                 <Stack gap={0}>
