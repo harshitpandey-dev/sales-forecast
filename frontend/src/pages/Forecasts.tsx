@@ -145,17 +145,42 @@ export default function ForecastsPage() {
   const ItemsForecastTable = () => {
     return (
       <div style={{ height: "600px" }}>
-        <ForecastDataTable
-          salesData={salesData}
-          itemForecasts={itemForecasts}
-          customerForecasts={[]}
-          filters={defaultFilters}
-          onForecastUpdate={loadData}
-          showOnlyItems={true}
-          customerFilter={selectedCustomerForRequirements}
-          onCustomerFilterChange={setSelectedCustomerForRequirements}
-          uniqueCustomers={uniqueCustomers}
-        />
+        <Stack gap="xl">
+          <Group>
+            <Title order={3} c="dark">
+              Items Forecast
+            </Title>
+
+            <Select
+              value={selectedCustomerForRequirements}
+              onChange={(value) =>
+                setSelectedCustomerForRequirements(value || "all")
+              }
+              data={[
+                { value: "all", label: "All Customers" },
+                ...uniqueCustomers.map((customer) => ({
+                  value: customer,
+                  label: customer,
+                })),
+              ]}
+              placeholder="Select Customer"
+              style={{ minWidth: 200 }}
+              searchable
+            />
+          </Group>
+          <ForecastDataTable
+            salesData={salesData}
+            itemForecasts={itemForecasts}
+            customerForecasts={[]}
+            forecasts={forecasts}
+            filters={defaultFilters}
+            onForecastUpdate={loadData}
+            showOnlyItems={true}
+            customerFilter={selectedCustomerForRequirements}
+            onCustomerFilterChange={setSelectedCustomerForRequirements}
+            uniqueCustomers={uniqueCustomers}
+          />
+        </Stack>
       </div>
     );
   };
@@ -164,14 +189,20 @@ export default function ForecastsPage() {
   const CustomerRevenueForecastTable = () => {
     return (
       <div style={{ height: "600px" }}>
-        <ForecastDataTable
-          salesData={salesData}
-          itemForecasts={[]}
-          customerForecasts={customerForecasts}
-          filters={defaultFilters}
-          onForecastUpdate={loadData}
-          showOnlyCustomers={true}
-        />
+        <Stack gap="xl">
+          <Title order={3} c="dark">
+            Customer Revenue Forecast
+          </Title>
+          <ForecastDataTable
+            salesData={salesData}
+            itemForecasts={[]}
+            customerForecasts={customerForecasts}
+            forecasts={forecasts}
+            filters={defaultFilters}
+            onForecastUpdate={loadData}
+            showOnlyCustomers={true}
+          />
+        </Stack>
       </div>
     );
   };
@@ -309,7 +340,13 @@ export default function ForecastsPage() {
     }));
 
     return (
-      <Card shadow="sm" padding="lg" radius="md">
+      <Box
+        style={{
+          boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
+          padding: "1rem",
+          borderRadius: 8,
+        }}
+      >
         <Title order={4} mb="md">
           Item Distribution (Next 3 Months)
         </Title>
@@ -339,7 +376,7 @@ export default function ForecastsPage() {
             />
           </PieChart>
         </ResponsiveContainer>
-      </Card>
+      </Box>
     );
   };
 
@@ -347,7 +384,13 @@ export default function ForecastsPage() {
     const chartData = customerAnalytics.slice(0, 6);
 
     return (
-      <Card shadow="sm" padding="lg" radius="md">
+      <Box
+        style={{
+          boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
+          padding: "1rem",
+          borderRadius: 8,
+        }}
+      >
         <Title order={4} mb="md">
           Top Customers by Revenue (Next 3 Months)
         </Title>
@@ -356,8 +399,8 @@ export default function ForecastsPage() {
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis
               dataKey="customer_name"
-              angle={-45}
-              textAnchor="end"
+              angle={0}
+              textAnchor="middle"
               height={80}
             />
             <YAxis />
@@ -370,7 +413,7 @@ export default function ForecastsPage() {
             <Bar dataKey="total_predicted_value" fill="#8b5cf6" />
           </BarChart>
         </ResponsiveContainer>
-      </Card>
+      </Box>
     );
   };
 
@@ -398,7 +441,13 @@ export default function ForecastsPage() {
 
     if (trendData.length === 0) {
       return (
-        <Card shadow="sm" padding="lg" radius="md">
+        <Box
+          style={{
+            boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
+            padding: "1rem",
+            borderRadius: 8,
+          }}
+        >
           <Group justify="space-between" mb="md">
             <Title order={4}>Historical vs Forecast Trend</Title>
             <Group gap="xs">
@@ -444,7 +493,7 @@ export default function ForecastsPage() {
               ? "No historical sales or forecast data available"
               : "No data available for the selected filter"}
           </Text>
-        </Card>
+        </Box>
       );
     }
 
@@ -663,7 +712,7 @@ export default function ForecastsPage() {
           padding: "1rem 1.5rem",
         }}
       >
-        <Group justify="space-between" align="flex-start" mb="md">
+        <Group justify="space-between" align="center" mb="md">
           <Stack gap="xs">
             <Title order={1} c="dark" fw={700}>
               Sales Forecasts

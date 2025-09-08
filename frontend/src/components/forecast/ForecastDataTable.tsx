@@ -8,15 +8,17 @@ import {
   Tabs,
   Paper,
   Stack,
-  Badge,
   NumberInput,
   Select,
+  Badge,
 } from "@mantine/core";
 import {
   IconChevronUp,
   IconChevronDown,
   IconSearch,
 } from "@tabler/icons-react";
+import { notifications } from "@mantine/notifications";
+import { forecastService } from "../../services";
 
 // Simple date formatter function
 const formatDate = (date: Date) => {
@@ -43,6 +45,7 @@ interface ForecastDataTableProps {
   salesData: any[];
   itemForecasts: any[];
   customerForecasts: any[];
+  forecasts: any[]; // Add raw forecast data for editing
   filters: any;
   onForecastUpdate?: () => void;
   showOnlyItems?: boolean;
@@ -57,6 +60,7 @@ export default function ForecastDataTable({
   salesData,
   itemForecasts,
   customerForecasts,
+  forecasts,
   filters,
   onForecastUpdate,
   showOnlyItems = false,
@@ -87,27 +91,54 @@ export default function ForecastDataTable({
   } | null>(null);
 
   const handleCellEdit = async (row: any, field: string, value: number) => {
-    const isItemTable = activeTab === "items";
-    const forecasts = isItemTable ? itemForecasts : customerForecasts;
-    const identifier = isItemTable ? row.item : row.customer_name;
-    const identifierField = isItemTable ? "item" : "customer_name";
+    try {
+      const month = field.replace("forecast_", "");
+      const isItemTable = activeTab === "items";
 
-    const forecast = forecasts.find(
-      (f: any) => f[identifierField] === identifier && f.month === field
-    );
+      // Find the corresponding forecast in the original data
+      const forecast = forecasts.find((f: any) => {
+        if (isItemTable) {
+          return (
+            f.item_name === row.item &&
+            f.forecast_month?.substring(0, 7) === month
+          );
+        } else {
+          return (
+            f.customer_name === row.customer_name &&
+            f.forecast_month?.substring(0, 7) === month
+          );
+        }
+      });
 
-    if (forecast && onForecastUpdate) {
-      try {
+      if (forecast && forecast.id) {
+        // Prepare update data based on table type
         const updateData = isItemTable
-          ? { predicted_qty: Number(value), is_adjusted: true }
-          : { predicted_value: Number(value), is_adjusted: true };
+          ? { edited_quantity: Number(value) }
+          : { edited_value: Number(value) };
 
-        // Simulated API call - replace with actual API implementation
-        console.log("Updating forecast:", forecast.id, updateData);
-        onForecastUpdate();
-      } catch (error) {
-        console.error("Error updating forecast:", error);
+        // Call the forecast service to update
+        await forecastService.updateForecastResult(forecast.id, updateData);
+
+        notifications.show({
+          title: "Forecast Updated",
+          message: `${isItemTable ? "Quantity" : "Value"} updated successfully`,
+          color: "green",
+        });
+
+        // Refresh data
+        if (onForecastUpdate) {
+          onForecastUpdate();
+        }
+      } else {
+        throw new Error("Forecast not found");
       }
+    } catch (error: any) {
+      console.error("Error updating forecast:", error);
+      notifications.show({
+        title: "Update Failed",
+        message: error.message || "Failed to update forecast",
+        color: "red",
+      });
     }
     setEditingCell(null);
   };
@@ -373,19 +404,16 @@ export default function ForecastDataTable({
 
     return (
       <Stack gap="md" style={{ height: "100%" }}>
-        {/* Global Search */}
-        <Paper p="sm" withBorder>
-          <Group gap="sm">
-            <IconSearch size={16} color="gray" />
-            <TextInput
-              value={globalFilter}
-              onChange={(e) => setGlobalFilter(e.currentTarget.value)}
-              placeholder={`Search ${isItemTable ? "items" : "customers"}...`}
-              size="sm"
-              style={{ flex: 1 }}
-            />
-          </Group>
-        </Paper>
+        <Group gap="sm">
+          <TextInput
+            value={globalFilter}
+            onChange={(e) => setGlobalFilter(e.currentTarget.value)}
+            placeholder={`Search ${isItemTable ? "items" : "customers"}...`}
+            size="sm"
+            style={{ flex: 1, backgroundColor: "#f1f3f5" }}
+            leftSection={<IconSearch size={16} color="gray" />}
+          />
+        </Group>
 
         {/* Table with horizontal scroll */}
         <div style={{ flex: 1, overflow: "auto", border: "1px solid #e5e7eb" }}>
@@ -397,6 +425,7 @@ export default function ForecastDataTable({
                 stickyLeftOffset + unitColumnWidth + months.length * 100
               }px`,
             }}
+            cellPadding={5}
           >
             <thead
               style={{
@@ -652,107 +681,14 @@ export default function ForecastDataTable({
   };
 
   return (
-    <Paper
-      style={{ height: "100%", display: "flex", flexDirection: "column" }}
-      withBorder
-    >
-      {/* Header with Title or Tabs and Legend */}
-      <div
-        style={{
-          borderBottom: "1px solid #e5e7eb",
-          padding: "16px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexShrink: 0,
-        }}
-      >
-        {/* Show title if provided, otherwise show tabs */}
-        {title ? (
-          <Text fw={600} size="lg">
-            {title}
-          </Text>
-        ) : !showOnlyItems && !showOnlyCustomers ? (
-          <Tabs value={activeTab} onChange={setActiveTab}>
-            <Tabs.List>
-              <Tabs.Tab value="items">Items Forecast</Tabs.Tab>
-              <Tabs.Tab value="customers">Customer Revenue</Tabs.Tab>
-            </Tabs.List>
-          </Tabs>
-        ) : (
-          <Group>
-            <Text fw={600} size="lg">
-              {showOnlyItems ? "Items Forecast" : "Customer Revenue Forecast"}
-            </Text>
-            {showOnlyItems &&
-              onCustomerFilterChange &&
-              uniqueCustomers.length > 0 && (
-                <Select
-                  value={customerFilter}
-                  onChange={(value) => onCustomerFilterChange(value || "all")}
-                  data={[
-                    { value: "all", label: "All Customers" },
-                    ...uniqueCustomers.map((customer) => ({
-                      value: customer,
-                      label: customer,
-                    })),
-                  ]}
-                  placeholder="Select Customer"
-                  style={{ minWidth: 200 }}
-                  searchable
-                />
-              )}
-          </Group>
-        )}
-
-        <Group gap="lg">
-          <Group gap="sm">
-            <Box
-              w={16}
-              h={16}
-              style={{
-                backgroundColor: "#f8f9fa",
-                border: "1px solid #dee2e6",
-              }}
-            />
-            <Text size="xs" c="dimmed">
-              Actual
-            </Text>
-          </Group>
-          <Group gap="sm">
-            <Box
-              w={16}
-              h={16}
-              style={{
-                backgroundColor: "#f0f7ff",
-                border: "1px solid #dee2e6",
-              }}
-            />
-            <Text size="xs" c="dimmed">
-              Forecast
-            </Text>
-          </Group>
-        </Group>
-      </div>
-
-      {/* Tab Content */}
-      <Box style={{ flex: 1, overflow: "hidden" }}>
-        {showOnlyItems ? (
-          renderTable(itemTableData, true)
-        ) : showOnlyCustomers ? (
-          renderTable(customerTableData, false)
-        ) : (
-          <Tabs value={activeTab} onChange={setActiveTab}>
-            <Tabs.Panel value="items" style={{ height: "100%" }}>
-              {renderTable(itemTableData, true)}
-            </Tabs.Panel>
-
-            <Tabs.Panel value="customers" style={{ height: "100%" }}>
-              {renderTable(customerTableData, false)}
-            </Tabs.Panel>
-          </Tabs>
-        )}
-      </Box>
-    </Paper>
+    <Box style={{ flex: 1, overflow: "hidden" }}>
+      {showOnlyItems ? (
+        renderTable(itemTableData, true)
+      ) : showOnlyCustomers ? (
+        renderTable(customerTableData, false)
+      ) : (
+        <></>
+      )}
+    </Box>
   );
 }

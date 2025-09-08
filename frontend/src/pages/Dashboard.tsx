@@ -42,6 +42,7 @@ import dashboardService, {
   TopCustomer,
   SalesTrendData,
 } from "../services/dashboard.service";
+import { ReactNode } from "react";
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(false);
@@ -170,7 +171,13 @@ export default function Dashboard() {
   );
 
   const TopItemsCard = () => (
-    <Card shadow="sm" padding="lg" radius="md" h="100%">
+    <Box
+      style={{
+        boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
+        padding: "1rem",
+        borderRadius: 8,
+      }}
+    >
       <Group justify="space-between" mb="md">
         <Title
           order={4}
@@ -214,11 +221,17 @@ export default function Dashboard() {
           </Text>
         )}
       </Stack>
-    </Card>
+    </Box>
   );
 
   const TopCustomersCard = () => (
-    <Card shadow="sm" padding="lg" radius="md" h="100%">
+    <Box
+      style={{
+        boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
+        padding: "1rem",
+        borderRadius: 8,
+      }}
+    >
       <Group justify="space-between" mb="md">
         <Title
           order={4}
@@ -262,8 +275,100 @@ export default function Dashboard() {
           </Text>
         )}
       </Stack>
-    </Card>
+    </Box>
   );
+
+  const DashboardStats = ({
+    dashboardData,
+    loading,
+    formatCurrency,
+  }: {
+    dashboardData: {
+      stats?: {
+        total_sales?: number;
+        total_customers?: number;
+        total_orders?: number;
+      } | null;
+      salesTrend: { quantity: number }[];
+    };
+    loading: boolean;
+    formatCurrency?: (value: number) => string;
+  }) => {
+    return (
+      <Box
+        style={{
+          boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
+          padding: "1rem",
+          borderRadius: 8,
+        }}
+      >
+        <SimpleGrid cols={{ base: 2, md: 4 }} spacing="md">
+          <StatItem
+            title="Total Sales"
+            value={dashboardData.stats?.total_sales || 0}
+            icon={<IconCurrencyRupee size={20} />}
+            color="green"
+            format={formatCurrency}
+            isLoading={loading}
+          />
+          <StatItem
+            title="Items Sold"
+            value={dashboardData.salesTrend.reduce(
+              (sum, item) => sum + item.quantity,
+              0
+            )}
+            icon={<IconPackage size={20} />}
+            color="blue"
+            isLoading={loading}
+          />
+          <StatItem
+            title="Customers"
+            value={dashboardData.stats?.total_customers || 0}
+            icon={<IconUsers size={20} />}
+            color="orange"
+            isLoading={loading}
+          />
+          <StatItem
+            title="Orders"
+            value={dashboardData.stats?.total_orders || 0}
+            icon={<IconReceipt size={20} />}
+            color="grape"
+            isLoading={loading}
+          />
+        </SimpleGrid>
+      </Box>
+    );
+  };
+
+  const StatItem = ({
+    title,
+    value,
+    icon,
+    color,
+    format,
+    isLoading,
+  }: {
+    title: string;
+    value: number;
+    icon: ReactNode;
+    color: string;
+    format?: (value: number) => string;
+    isLoading: boolean;
+  }) => {
+    return (
+      <Group align="center">
+        <Box style={{ color }}>{icon}</Box>
+        <Box>
+          <Text size="sm" c="dimmed">
+            {title}
+          </Text>
+          <Text fw={600} size="lg">
+            {isLoading ? "..." : format ? format(value) : value}
+          </Text>
+        </Box>
+      </Group>
+    );
+  };
 
   return (
     <Box
@@ -277,7 +382,7 @@ export default function Dashboard() {
       <Container size="xl" px="md">
         <Stack gap="xl">
           {/* Header */}
-          <Group justify="space-between" align="flex-start">
+          <Group justify="space-between" align="center">
             <Stack gap="xs">
               <Title order={1} c="dark" fw={700}>
                 Sales Dashboard
@@ -324,40 +429,11 @@ export default function Dashboard() {
           )}
 
           {/* Stats Overview */}
-          <SimpleGrid cols={{ base: 2, md: 4 }} spacing="md">
-            <StatCard
-              title="Total Sales"
-              value={dashboardData.stats?.total_sales || 0}
-              icon={<IconCurrencyRupee size={24} />}
-              color="green"
-              format={formatCurrency}
-              isLoading={loading}
-            />
-            <StatCard
-              title="Items Sold"
-              value={dashboardData.salesTrend.reduce(
-                (sum, item) => sum + item.quantity,
-                0
-              )}
-              icon={<IconPackage size={24} />}
-              color="blue"
-              isLoading={loading}
-            />
-            <StatCard
-              title="Customers"
-              value={dashboardData.stats?.total_customers || 0}
-              icon={<IconUsers size={24} />}
-              color="orange"
-              isLoading={loading}
-            />
-            <StatCard
-              title="Orders"
-              value={dashboardData.stats?.total_orders || 0}
-              icon={<IconReceipt size={24} />}
-              color="grape"
-              isLoading={loading}
-            />
-          </SimpleGrid>
+          <DashboardStats
+            dashboardData={dashboardData}
+            loading={loading}
+            formatCurrency={formatCurrency}
+          />
 
           {/* Main Dashboard Layout */}
           <Grid gutter="xl" style={{ minHeight: "600px" }}>
@@ -365,8 +441,14 @@ export default function Dashboard() {
             <Grid.Col span={{ base: 12, lg: 8 }}>
               <Stack gap="md" h="100%">
                 {/* Sales Chart */}
-                <Card shadow="sm" padding="lg" radius="md" style={{ flex: 1 }}>
-                  <Group justify="space-between" mb="md">
+                <Box
+                  style={{
+                    boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
+                    padding: "1rem",
+                    borderRadius: 8,
+                  }}
+                >
+                  <Group justify="space-between" mb="xl">
                     <Title
                       order={4}
                       c="dark"
@@ -380,7 +462,7 @@ export default function Dashboard() {
                       Sales Trend
                     </Title>
                   </Group>
-                  <Box h={300}>
+                  <Box h={400}>
                     {loading ? (
                       <Stack gap="md" justify="center" h="100%">
                         <Skeleton height={250} />
@@ -440,7 +522,7 @@ export default function Dashboard() {
                       </Stack>
                     )}
                   </Box>
-                </Card>
+                </Box>
               </Stack>
             </Grid.Col>
 
