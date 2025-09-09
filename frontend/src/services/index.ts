@@ -24,6 +24,8 @@ export type {
 } from "./upload.service";
 
 export type {
+  ItemForecast,
+  CustomerForecast,
   ForecastResult,
   ForecastGenerationRequest,
   ForecastGenerationResponse,

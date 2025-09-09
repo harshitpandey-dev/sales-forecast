@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth import authenticate
-from .models import Company, User, Item, Customer, HistoricalSales, ForecastResult
+from .models import Company, User, Item, Customer, HistoricalSales, ItemForecast, CustomerForecast
 
 
 class CompanySerializer(serializers.ModelSerializer):
@@ -222,7 +222,51 @@ class HistoricalSalesCreateSerializer(serializers.Serializer):
         return created_records
 
 
-class ForecastResultSerializer(serializers.ModelSerializer):
+# ForecastResultSerializer removed - use ItemForecastSerializer and CustomerForecastSerializer instead
+
+
+class ItemForecastSerializer(serializers.ModelSerializer):
+    item_name = serializers.CharField(source='item.item_name', read_only=True)
+    final_quantity = serializers.SerializerMethodField()
+    final_value = serializers.SerializerMethodField()
+    edited_by_username = serializers.CharField(source='edited_by.username', read_only=True)
+
+    class Meta:
+        model = ItemForecast
+        fields = [
+            'id', 'item_name', 'forecast_month',
+            'predicted_quantity', 'predicted_value',
+            'edited_quantity', 'edited_value', 'final_quantity', 'final_value',
+            'is_edited_by_user', 'edited_by_username',
+            'generation_month', 'generation_batch_id', 'history_months_used',
+            'rate_reference_date', 'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'predicted_quantity', 'predicted_value', 'generation_month',
+            'generation_batch_id', 'history_months_used', 'rate_reference_date'
+        ]
+    
+    def get_final_quantity(self, obj):
+        return obj.final_quantity
+    
+    def get_final_value(self, obj):
+        return obj.final_value
+
+    def update(self, instance, validated_data):
+        # Only allow updating edit fields
+        allowed_fields = ['edited_quantity', 'edited_value']
+        
+        # Check if any editable fields are being updated
+        has_edits = any(field in validated_data for field in allowed_fields)
+        
+        if has_edits:
+            validated_data['is_edited_by_user'] = True
+            validated_data['edited_by'] = self.context['request'].user
+            
+        return super().update(instance, validated_data)
+
+
+class CustomerForecastSerializer(serializers.ModelSerializer):
     item_name = serializers.CharField(source='item.item_name', read_only=True)
     customer_name = serializers.CharField(source='customer.customer_name', read_only=True)
     final_quantity = serializers.SerializerMethodField()
@@ -230,7 +274,7 @@ class ForecastResultSerializer(serializers.ModelSerializer):
     edited_by_username = serializers.CharField(source='edited_by.username', read_only=True)
 
     class Meta:
-        model = ForecastResult
+        model = CustomerForecast
         fields = [
             'id', 'item_name', 'customer_name', 'forecast_month',
             'predicted_quantity', 'predicted_value',

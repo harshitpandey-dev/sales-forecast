@@ -7,7 +7,7 @@ from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from django.db.models import Sum, Q
 from django.utils import timezone
-from ..models import Company, HistoricalSales, ForecastResult, Item, Customer
+from ..models import Company, HistoricalSales, ItemForecast, CustomerForecast, Item, Customer
 import logging
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ class ForecastingService:
         
     def generate_forecasts(self, months_to_forecast=3, run_month=None):
         """
-        Generate forecasts for all item/customer combinations
+        Generate both item and customer forecasts
         
         Args:
             months_to_forecast (int): Number of months to forecast ahead
@@ -53,64 +53,36 @@ class ForecastingService:
             return {
                 'success': False,
                 'message': 'No historical data available for forecasting',
-                'forecasts_created': 0,
+                'item_forecasts_created': 0,
+                'customer_forecasts_created': 0,
                 'generation_batch_id': str(generation_batch_id),
                 'generation_month': run_month
             }
         
-        # Generate forecasts for each item/customer combination
-        forecasts_created = 0
-        cold_start_forecasts = 0
-        regression_forecasts = 0
+        # Generate item forecasts (total for each item irrespective of customer)
+        item_forecasts_created, item_regression_forecasts, item_cold_start_forecasts = self._generate_item_forecasts(
+            monthly_data, months_to_forecast, generation_batch_id, run_month
+        )
         
-        item_customer_combinations = monthly_data.groupby(['item_id', 'customer_id']).size().reset_index()
+        # Generate customer forecasts (similar to current logic)
+        customer_forecasts_created, customer_regression_forecasts, customer_cold_start_forecasts = self._generate_customer_forecasts(
+            monthly_data, months_to_forecast, generation_batch_id, run_month
+        )
         
-        for _, combination in item_customer_combinations.iterrows():
-            item_id = combination['item_id']
-            customer_id = combination['customer_id']
-            
-            # Get data for this specific combination
-            combination_data = monthly_data[
-                (monthly_data['item_id'] == item_id) & 
-                (monthly_data['customer_id'] == customer_id)
-            ].sort_values('month_year')
-            
-            # Get latest rate for value calculation
-            latest_rate = combination_data['rate'].iloc[-1]
-            rate_reference_date = combination_data['date'].max()
-            history_months_used = len(combination_data)
-            
-            if len(combination_data) >= self.min_months_for_regression:
-                # Use regression for forecasting
-                forecasts = self._generate_regression_forecast(
-                    combination_data, item_id, customer_id, months_to_forecast,
-                    latest_rate, rate_reference_date, history_months_used,
-                    generation_batch_id, run_month
-                )
-                regression_forecasts += len(forecasts)
-            else:
-                # Use average for cold start
-                forecasts = self._generate_cold_start_forecast(
-                    combination_data, item_id, customer_id, months_to_forecast,
-                    latest_rate, rate_reference_date, history_months_used,
-                    generation_batch_id, run_month
-                )
-                cold_start_forecasts += len(forecasts)
-            
-            # Save forecasts
-            for forecast in forecasts:
-                self._save_forecast_result(forecast)
-                forecasts_created += 1
+        total_forecasts = item_forecasts_created + customer_forecasts_created
+        total_regression = item_regression_forecasts + customer_regression_forecasts
+        total_cold_start = item_cold_start_forecasts + customer_cold_start_forecasts
         
-        logger.info(f"Forecast generation completed. Created {forecasts_created} forecasts ({regression_forecasts} regression, {cold_start_forecasts} cold-start)")
+        logger.info(f"Forecast generation completed. Created {total_forecasts} forecasts ({total_regression} regression, {total_cold_start} cold-start)")
         
         return {
             'success': True,
-            'message': f'Successfully generated forecasts for {len(item_customer_combinations)} item/customer combinations',
-            'forecasts_created': forecasts_created,
-            'regression_forecasts': regression_forecasts,
-            'cold_start_forecasts': cold_start_forecasts,
-            'total_combinations': len(item_customer_combinations),
+            'message': f'Successfully generated item and customer forecasts',
+            'item_forecasts_created': item_forecasts_created,
+            'customer_forecasts_created': customer_forecasts_created,
+            'total_forecasts_created': total_forecasts,
+            'regression_forecasts': total_regression,
+            'cold_start_forecasts': total_cold_start,
             'generation_batch_id': str(generation_batch_id),
             'generation_month': run_month
         }
@@ -120,11 +92,17 @@ class ForecastingService:
         Clear existing forecast results for the company and generation month
         This implements the versioning rule: overwrite forecasts for same generation month
         """
-        deleted_count = ForecastResult.objects.filter(
+        item_deleted_count = ItemForecast.objects.filter(
             company=self.company,
             generation_month=generation_month
         ).delete()[0]
-        logger.info(f"Cleared {deleted_count} existing forecasts for generation month {generation_month}")
+        
+        customer_deleted_count = CustomerForecast.objects.filter(
+            company=self.company,
+            generation_month=generation_month
+        ).delete()[0]
+        
+        logger.info(f"Cleared {item_deleted_count} item forecasts and {customer_deleted_count} customer forecasts for generation month {generation_month}")
     
     def _get_monthly_aggregated_data(self):
         """
@@ -162,20 +140,129 @@ class ForecastingService:
         df['date'] = pd.to_datetime(df['date'])
         df['month_year'] = df['date'].dt.to_period('M')
         
-        # Add 'date' column back to monthly_agg for rate reference
+        # Add 'date' column back to monthly_agg for reference
         df['date'] = df['date'].dt.date
         monthly_agg = df.groupby(['item_id', 'item_name', 'customer_id', 'customer_name', 'month_year']).agg({
             'qty': 'sum',
-            'total_value': 'sum',
-            'rate': 'mean',  # Average rate for the month
             'date': 'max'    # Latest date in the month for reference
         }).reset_index()
         
         return monthly_agg
     
+    def _generate_item_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, generation_month):
+        """
+        Generate item forecasts (total for each item irrespective of customer)
+        
+        Args:
+            monthly_data (DataFrame): Monthly aggregated data
+            months_to_forecast (int): Number of months to forecast
+            generation_batch_id (UUID): Batch ID for this generation run
+            generation_month (date): Month when forecast was generated
+            
+        Returns:
+            tuple: (forecasts_created, regression_forecasts, cold_start_forecasts)
+        """
+        forecasts_created = 0
+        regression_forecasts = 0
+        cold_start_forecasts = 0
+        
+        # Group by item and aggregate across all customers
+        item_aggregated = monthly_data.groupby(['item_id', 'item_name', 'month_year']).agg({
+            'qty': 'sum',
+            'date': 'max'    # Latest date in the month for reference
+        }).reset_index()
+        
+        # Get unique items
+        unique_items = item_aggregated[['item_id', 'item_name']].drop_duplicates()
+        
+        for _, item_row in unique_items.iterrows():
+            item_id = item_row['item_id']
+            item_name = item_row['item_name']
+            
+            # Get data for this specific item
+            item_data = item_aggregated[
+                item_aggregated['item_id'] == item_id
+            ].sort_values('month_year')
+            
+            history_months_used = len(item_data)
+            
+            if len(item_data) >= self.min_months_for_regression:
+                # Use regression for forecasting
+                forecasts = self._generate_item_regression_forecast(
+                    item_data, item_id, months_to_forecast,
+                    history_months_used, generation_batch_id, generation_month
+                )
+                regression_forecasts += len(forecasts)
+            else:
+                # Use average for cold start
+                forecasts = self._generate_item_cold_start_forecast(
+                    item_data, item_id, months_to_forecast,
+                    history_months_used, generation_batch_id, generation_month
+                )
+                cold_start_forecasts += len(forecasts)
+            
+            # Save forecasts
+            for forecast in forecasts:
+                self._save_item_forecast(forecast)
+                forecasts_created += 1
+        
+        return forecasts_created, regression_forecasts, cold_start_forecasts
+    
+    def _generate_customer_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, generation_month):
+        """
+        Generate customer forecasts (same as current logic but using CustomerForecast model)
+        
+        Args:
+            monthly_data (DataFrame): Monthly aggregated data
+            months_to_forecast (int): Number of months to forecast
+            generation_batch_id (UUID): Batch ID for this generation run
+            generation_month (date): Month when forecast was generated
+            
+        Returns:
+            tuple: (forecasts_created, regression_forecasts, cold_start_forecasts)
+        """
+        forecasts_created = 0
+        regression_forecasts = 0
+        cold_start_forecasts = 0
+        
+        item_customer_combinations = monthly_data.groupby(['item_id', 'customer_id']).size().reset_index()
+        
+        for _, combination in item_customer_combinations.iterrows():
+            item_id = combination['item_id']
+            customer_id = combination['customer_id']
+            
+            # Get data for this specific combination
+            combination_data = monthly_data[
+                (monthly_data['item_id'] == item_id) & 
+                (monthly_data['customer_id'] == customer_id)
+            ].sort_values('month_year')
+            
+            history_months_used = len(combination_data)
+            
+            if len(combination_data) >= self.min_months_for_regression:
+                # Use regression for forecasting
+                forecasts = self._generate_customer_regression_forecast(
+                    combination_data, item_id, customer_id, months_to_forecast,
+                    history_months_used, generation_batch_id, generation_month
+                )
+                regression_forecasts += len(forecasts)
+            else:
+                # Use average for cold start
+                forecasts = self._generate_customer_cold_start_forecast(
+                    combination_data, item_id, customer_id, months_to_forecast,
+                    history_months_used, generation_batch_id, generation_month
+                )
+                cold_start_forecasts += len(forecasts)
+            
+            # Save forecasts
+            for forecast in forecasts:
+                self._save_customer_forecast(forecast)
+                forecasts_created += 1
+        
+        return forecasts_created, regression_forecasts, cold_start_forecasts
+    
     def _generate_regression_forecast(self, data, item_id, customer_id, months_to_forecast,
-                                    latest_rate, rate_reference_date, history_months_used,
-                                    generation_batch_id, generation_month):
+                                    history_months_used, generation_batch_id, generation_month):
         """
         Generate forecast using linear regression
         
@@ -184,8 +271,6 @@ class ForecastingService:
             item_id (int): Item ID
             customer_id (int): Customer ID  
             months_to_forecast (int): Number of months to forecast
-            latest_rate (float): Latest rate for value calculation
-            rate_reference_date (date): Date of the rate reference
             history_months_used (int): Number of historical months used
             generation_batch_id (UUID): Batch ID for this generation run
             generation_month (date): Month when forecast was generated
@@ -227,17 +312,12 @@ class ForecastingService:
             # Ensure non-negative predictions and round to integer
             predicted_qty = max(0, round(predicted_qty))
             
-            # Calculate predicted value using latest rate
-            predicted_value = predicted_qty * latest_rate
-            
             forecasts.append({
                 'item_id': item_id,
                 'customer_id': customer_id,
                 'forecast_month': future_month.to_timestamp().date(),
                 'predicted_quantity': int(predicted_qty),  # Ensure integer
-                'predicted_value': predicted_value,
                 'history_months_used': history_months_used,
-                'rate_reference_date': rate_reference_date,
                 'generation_batch_id': generation_batch_id,
                 'generation_month': generation_month,
                 'method': 'linear_regression'
@@ -246,8 +326,7 @@ class ForecastingService:
         return forecasts
     
     def _generate_cold_start_forecast(self, data, item_id, customer_id, months_to_forecast,
-                                    latest_rate, rate_reference_date, history_months_used,
-                                    generation_batch_id, generation_month):
+                                    history_months_used, generation_batch_id, generation_month):
         """
         Generate forecast using average method for cold start scenarios
         
@@ -256,8 +335,6 @@ class ForecastingService:
             item_id (int): Item ID
             customer_id (int): Customer ID
             months_to_forecast (int): Number of months to forecast
-            latest_rate (float): Latest rate for value calculation
-            rate_reference_date (date): Date of the rate reference
             history_months_used (int): Number of historical months used
             generation_batch_id (UUID): Batch ID for this generation run
             generation_month (date): Month when forecast was generated
@@ -275,17 +352,12 @@ class ForecastingService:
         for i in range(1, months_to_forecast + 1):
             future_month = last_month + i
             
-            # Use average quantity with latest rate for value calculation
-            predicted_value = avg_qty * latest_rate
-            
             forecasts.append({
                 'item_id': item_id,
                 'customer_id': customer_id,
                 'forecast_month': future_month.to_timestamp().date(),
                 'predicted_quantity': avg_qty,  # Already integer
-                'predicted_value': predicted_value,
                 'history_months_used': history_months_used,
-                'rate_reference_date': rate_reference_date,
                 'generation_batch_id': generation_batch_id,
                 'generation_month': generation_month,
                 'method': 'average'
@@ -293,23 +365,149 @@ class ForecastingService:
         
         return forecasts
     
-    def _save_forecast_result(self, forecast_data):
-        """Save forecast result to database"""
+    def _generate_item_regression_forecast(self, data, item_id, months_to_forecast,
+                                         history_months_used, generation_batch_id, generation_month):
+        """Generate item forecast using linear regression"""
+        # Prepare data for regression
+        data_sorted = data.sort_values('month_year')
+        
+        # Limit historical data to max months for regression
+        if len(data_sorted) > self.max_months_for_regression:
+            data_sorted = data_sorted.tail(self.max_months_for_regression)
+            history_months_used = self.max_months_for_regression
+        
+        # Create time features (months since first data point)
+        data_sorted['time_index'] = range(len(data_sorted))
+        
+        # Prepare X (time) and y (quantity)
+        X = data_sorted['time_index'].values.reshape(-1, 1)
+        y_qty = data_sorted['qty'].values
+        
+        # Train regression model for quantity
+        qty_model = LinearRegression()
+        qty_model.fit(X, y_qty)
+        
+        # Generate forecasts
+        forecasts = []
+        last_time_index = len(data_sorted) - 1
+        last_month = data_sorted['month_year'].iloc[-1]
+        
+        for i in range(1, months_to_forecast + 1):
+            future_time_index = last_time_index + i
+            future_month = last_month + i
+            
+            # Predict quantity
+            predicted_qty = qty_model.predict([[future_time_index]])[0]
+            
+            # Ensure non-negative predictions and round to integer
+            predicted_qty = max(0, round(predicted_qty))
+            
+            forecasts.append({
+                'item_id': item_id,
+                'forecast_month': future_month.to_timestamp().date(),
+                'predicted_quantity': int(predicted_qty),
+                'history_months_used': history_months_used,
+                'generation_batch_id': generation_batch_id,
+                'generation_month': generation_month,
+                'method': 'linear_regression'
+            })
+        
+        return forecasts
+    
+    def _generate_item_cold_start_forecast(self, data, item_id, months_to_forecast,
+                                         history_months_used, generation_batch_id, generation_month):
+        """Generate item forecast using average method for cold start scenarios"""
+        # Calculate average quantity and round to integer
+        avg_qty = int(round(data['qty'].mean()))
+        
+        # Generate forecasts
+        forecasts = []
+        last_month = data['month_year'].max()
+        
+        for i in range(1, months_to_forecast + 1):
+            future_month = last_month + i
+            
+            forecasts.append({
+                'item_id': item_id,
+                'forecast_month': future_month.to_timestamp().date(),
+                'predicted_quantity': avg_qty,
+                'history_months_used': history_months_used,
+                'generation_batch_id': generation_batch_id,
+                'generation_month': generation_month,
+                'method': 'average'
+            })
+        
+        return forecasts
+    
+    def _generate_customer_regression_forecast(self, data, item_id, customer_id, months_to_forecast,
+                                             history_months_used, generation_batch_id, generation_month):
+        """Generate customer forecast using linear regression"""
+        return self._generate_regression_forecast(
+            data, item_id, customer_id, months_to_forecast,
+            history_months_used, generation_batch_id, generation_month
+        )
+    
+    def _generate_customer_cold_start_forecast(self, data, item_id, customer_id, months_to_forecast,
+                                             history_months_used, generation_batch_id, generation_month):
+        """Generate customer forecast using average method"""
+        return self._generate_cold_start_forecast(
+            data, item_id, customer_id, months_to_forecast,
+            history_months_used, generation_batch_id, generation_month
+        )
+    
+    def _save_item_forecast(self, forecast_data):
+        """Save item forecast result to database"""
+        try:
+            item = Item.objects.get(id=forecast_data['item_id'])
+            
+            ItemForecast.objects.create(
+                company=self.company,
+                item=item,
+                forecast_month=forecast_data['forecast_month'],
+                predicted_quantity=forecast_data['predicted_quantity'],
+                generation_month=forecast_data['generation_month'],
+                generation_batch_id=forecast_data['generation_batch_id'],
+                history_months_used=forecast_data['history_months_used'],
+                is_edited_by_user=False
+            )
+        except Exception as e:
+            logger.error(f"Error saving item forecast result: {e}")
+    
+    def _save_customer_forecast(self, forecast_data):
+        """Save customer forecast result to database"""
         try:
             item = Item.objects.get(id=forecast_data['item_id'])
             customer = Customer.objects.get(id=forecast_data['customer_id'])
             
-            ForecastResult.objects.create(
+            CustomerForecast.objects.create(
                 company=self.company,
                 item=item,
                 customer=customer,
                 forecast_month=forecast_data['forecast_month'],
                 predicted_quantity=forecast_data['predicted_quantity'],
-                predicted_value=forecast_data['predicted_value'],
                 generation_month=forecast_data['generation_month'],
                 generation_batch_id=forecast_data['generation_batch_id'],
                 history_months_used=forecast_data['history_months_used'],
-                rate_reference_date=forecast_data['rate_reference_date'],
+                is_edited_by_user=False
+            )
+        except Exception as e:
+            logger.error(f"Error saving customer forecast result: {e}")
+    
+    def _save_forecast_result(self, forecast_data):
+        """Save forecast result to database (using new CustomerForecast model)"""
+        try:
+            item = Item.objects.get(id=forecast_data['item_id'])
+            customer = Customer.objects.get(id=forecast_data['customer_id'])
+            
+            CustomerForecast.objects.create(
+                company=self.company,
+                item=item,
+                customer=customer,
+                forecast_month=forecast_data['forecast_month'],
+                predicted_quantity=forecast_data['predicted_quantity'],
+                generation_month=forecast_data['generation_month'],
+                generation_batch_id=forecast_data['generation_batch_id'],
+                history_months_used=forecast_data['history_months_used'],
                 is_edited_by_user=False
             )
         except Exception as e:
@@ -317,7 +515,7 @@ class ForecastingService:
     
     def get_forecast_summary(self, generation_batch_id=None):
         """
-        Get summary statistics for forecasts
+        Get summary statistics for both item and customer forecasts
         
         Args:
             generation_batch_id (UUID): Optional batch ID to filter by
@@ -325,29 +523,58 @@ class ForecastingService:
         Returns:
             dict: Summary statistics
         """
-        queryset = ForecastResult.objects.filter(company=self.company)
-        
+        # Get item forecasts
+        item_queryset = ItemForecast.objects.filter(company=self.company)
         if generation_batch_id:
-            queryset = queryset.filter(generation_batch_id=generation_batch_id)
+            item_queryset = item_queryset.filter(generation_batch_id=generation_batch_id)
         
-        total_forecasts = queryset.count()
-        cold_start_forecasts = queryset.filter(history_months_used__lt=self.min_months_for_regression).count()
-        regression_forecasts = total_forecasts - cold_start_forecasts
-        edited_forecasts = queryset.filter(is_edited_by_user=True).count()
+        # Get customer forecasts
+        customer_queryset = CustomerForecast.objects.filter(company=self.company)
+        if generation_batch_id:
+            customer_queryset = customer_queryset.filter(generation_batch_id=generation_batch_id)
         
-        # Calculate total predicted values
-        total_predicted_quantity = queryset.aggregate(Sum('predicted_quantity'))['predicted_quantity__sum'] or 0
-        total_predicted_value = queryset.aggregate(Sum('predicted_value'))['predicted_value__sum'] or 0
+        # Item forecast statistics
+        total_item_forecasts = item_queryset.count()
+        item_cold_start_forecasts = item_queryset.filter(history_months_used__lt=self.min_months_for_regression).count()
+        item_regression_forecasts = total_item_forecasts - item_cold_start_forecasts
+        item_edited_forecasts = item_queryset.filter(is_edited_by_user=True).count()
+        
+        item_predicted_quantity = item_queryset.aggregate(Sum('predicted_quantity'))['predicted_quantity__sum'] or 0
+
+        
+        # Customer forecast statistics
+        total_customer_forecasts = customer_queryset.count()
+        customer_cold_start_forecasts = customer_queryset.filter(history_months_used__lt=self.min_months_for_regression).count()
+        customer_regression_forecasts = total_customer_forecasts - customer_cold_start_forecasts
+        customer_edited_forecasts = customer_queryset.filter(is_edited_by_user=True).count()
+        
+        customer_predicted_quantity = customer_queryset.aggregate(Sum('predicted_quantity'))['predicted_quantity__sum'] or 0
         
         return {
-            'total_forecasts': total_forecasts,
-            'regression_forecasts': regression_forecasts,
-            'cold_start_forecasts': cold_start_forecasts,
-            'edited_forecasts': edited_forecasts,
-            'total_predicted_quantity': float(total_predicted_quantity),
-            'total_predicted_value': float(total_predicted_value),
-            'unique_items': queryset.values('item').distinct().count(),
-            'unique_customers': queryset.values('customer').distinct().count(),
+            'item_forecasts': {
+                'total_forecasts': total_item_forecasts,
+                'regression_forecasts': item_regression_forecasts,
+                'cold_start_forecasts': item_cold_start_forecasts,
+                'edited_forecasts': item_edited_forecasts,
+                'total_predicted_quantity': float(item_predicted_quantity),
+                'unique_items': item_queryset.values('item').distinct().count(),
+            },
+            'customer_forecasts': {
+                'total_forecasts': total_customer_forecasts,
+                'regression_forecasts': customer_regression_forecasts,
+                'cold_start_forecasts': customer_cold_start_forecasts,
+                'edited_forecasts': customer_edited_forecasts,
+                'total_predicted_quantity': float(customer_predicted_quantity),
+                'unique_items': customer_queryset.values('item').distinct().count(),
+                'unique_customers': customer_queryset.values('customer').distinct().count(),
+            },
+            'totals': {
+                'total_forecasts': total_item_forecasts + total_customer_forecasts,
+                'regression_forecasts': item_regression_forecasts + customer_regression_forecasts,
+                'cold_start_forecasts': item_cold_start_forecasts + customer_cold_start_forecasts,
+                'edited_forecasts': item_edited_forecasts + customer_edited_forecasts,
+                'total_predicted_quantity': float(item_predicted_quantity + customer_predicted_quantity),
+            }
         }
 
     def get_forecast_accuracy_metrics(self):
@@ -356,13 +583,13 @@ class ForecastingService:
         This would be used for model validation and improvement
         
         Returns:
-            dict: Accuracy metrics
+            dict: Accuracy metrics for quantity predictions only
         """
         # This is a placeholder for future enhancement
-        # Would compare forecasted vs actual values for past periods
+        # Would compare forecasted vs actual quantities for past periods
         return {
             'mae_quantity': 0,
             'mse_quantity': 0,
-            'mae_value': 0,
-            'mse_value': 0
+            'rmse_quantity': 0,
+            'mape_quantity': 0
         }

@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Company, User, Item, Customer, HistoricalSales, ForecastResult
+from .models import Company, User, Item, Customer, HistoricalSales, ItemForecast, CustomerForecast
 
 
 @admin.register(Company)
@@ -42,9 +42,18 @@ class HistoricalSalesAdmin(admin.ModelAdmin):
     date_hierarchy = 'date'
 
 
-@admin.register(ForecastResult)
-class ForecastResultAdmin(admin.ModelAdmin):
-    list_display = ['item', 'customer', 'forecast_month', 'predicted_quantity', 'predicted_value', 'is_edited_by_user']
+@admin.register(ItemForecast)
+class ItemForecastAdmin(admin.ModelAdmin):
+    list_display = ['item', 'forecast_month', 'predicted_quantity', 'is_edited_by_user']
+    list_filter = ['company', 'forecast_month', 'is_edited_by_user']
+    search_fields = ['item__item_name']
+    readonly_fields = ['created_at', 'updated_at']
+    date_hierarchy = 'forecast_month'
+
+
+@admin.register(CustomerForecast)
+class CustomerForecastAdmin(admin.ModelAdmin):
+    list_display = ['item', 'customer', 'forecast_month', 'predicted_quantity', 'is_edited_by_user']
     list_filter = ['company', 'forecast_month', 'is_edited_by_user']
     search_fields = ['item__item_name', 'customer__customer_name']
     readonly_fields = ['created_at', 'updated_at']

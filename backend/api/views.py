@@ -12,13 +12,14 @@ from datetime import datetime, timedelta
 import logging
 
 from .models import (
-    Company, User, Item, Customer, HistoricalSales, ForecastResult,
-    UploadAuditLog, UploadErrorLog
+    Company, User, Item, Customer, HistoricalSales,
+    ItemForecast, CustomerForecast, UploadAuditLog, UploadErrorLog
 )
 from .serializers import (
     UserRegistrationSerializer, UserLoginSerializer, UserSerializer,
     ItemSerializer, CustomerSerializer, HistoricalSalesSerializer,
-    HistoricalSalesCreateSerializer, ForecastResultSerializer,
+    HistoricalSalesCreateSerializer,
+    ItemForecastSerializer, CustomerForecastSerializer,
     ForecastGenerationSerializer, ItemCreateUpdateSerializer, 
     CustomerCreateUpdateSerializer
 )
@@ -196,13 +197,99 @@ class GenerateForecastView(APIView):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-class ForecastResultsView(generics.ListAPIView):
-    """Get forecast results for the user's company"""
-    serializer_class = ForecastResultSerializer
+# NOTE: Old ForecastResult views have been replaced with ItemForecastView and CustomerForecastView
+# These provide separate endpoints for item-level and customer-level forecasts
+
+
+class ItemForecastView(generics.ListAPIView):
+    """Get item forecasts for the user's company"""
+    serializer_class = ItemForecastSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        queryset = ForecastResult.objects.filter(
+        queryset = ItemForecast.objects.filter(
+            company=self.request.user.company
+        ).select_related('item', 'edited_by').order_by('forecast_month', 'item__item_name')
+        
+        # Apply filters
+        item_name = self.request.query_params.get('item', None)
+        month = self.request.query_params.get('month', None)
+        generation_month = self.request.query_params.get('generation_month', None)
+        batch_id = self.request.query_params.get('batch_id', None)
+        is_edited = self.request.query_params.get('is_edited', None)
+        
+        if item_name:
+            queryset = queryset.filter(item__item_name__icontains=item_name)
+        
+        if month:
+            try:
+                month_date = datetime.strptime(month, '%Y-%m').date()
+                queryset = queryset.filter(forecast_month__year=month_date.year, forecast_month__month=month_date.month)
+            except ValueError:
+                pass  # Ignore invalid date format
+                
+        if generation_month:
+            try:
+                gen_month_date = datetime.strptime(generation_month, '%Y-%m').date()
+                queryset = queryset.filter(generation_month__year=gen_month_date.year, generation_month__month=gen_month_date.month)
+            except ValueError:
+                pass  # Ignore invalid date format
+                
+        if batch_id:
+            try:
+                import uuid
+                batch_uuid = uuid.UUID(batch_id)
+                queryset = queryset.filter(generation_batch_id=batch_uuid)
+            except ValueError:
+                pass  # Ignore invalid UUID format
+                
+        if is_edited is not None:
+            is_edited_bool = is_edited.lower() in ('true', '1', 'yes')
+            queryset = queryset.filter(is_edited_by_user=is_edited_bool)
+        
+        return queryset
+
+
+class ItemForecastUpdateView(generics.RetrieveUpdateAPIView):
+    """Update specific item forecast result"""
+    serializer_class = ItemForecastSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return ItemForecast.objects.filter(company=self.request.user.company)
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        
+        # Only allow updating edit fields
+        allowed_fields = ['edited_quantity', 'edited_value']
+        update_data = {k: v for k, v in request.data.items() if k in allowed_fields}
+        
+        # Ensure edited_quantity is an integer if provided
+        if 'edited_quantity' in update_data and update_data['edited_quantity'] is not None:
+            try:
+                update_data['edited_quantity'] = int(round(float(update_data['edited_quantity'])))
+            except (ValueError, TypeError):
+                return Response(
+                    {"error": "edited_quantity must be a valid integer"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        serializer = self.get_serializer(instance, data=update_data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        
+        return Response(serializer.data)
+
+
+class CustomerForecastView(generics.ListAPIView):
+    """Get customer forecasts for the user's company"""
+    serializer_class = CustomerForecastSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        queryset = CustomerForecast.objects.filter(
             company=self.request.user.company
         ).select_related('item', 'customer', 'edited_by').order_by('forecast_month', 'item__item_name')
         
@@ -249,13 +336,13 @@ class ForecastResultsView(generics.ListAPIView):
         return queryset
 
 
-class ForecastResultUpdateView(generics.RetrieveUpdateAPIView):
-    """Update specific forecast result"""
-    serializer_class = ForecastResultSerializer
+class CustomerForecastUpdateView(generics.RetrieveUpdateAPIView):
+    """Update specific customer forecast result"""
+    serializer_class = CustomerForecastSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return ForecastResult.objects.filter(company=self.request.user.company)
+        return CustomerForecast.objects.filter(company=self.request.user.company)
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop('partial', False)
@@ -317,11 +404,16 @@ class ForecastSummaryView(APIView):
 def download_forecasts(request):
     """Download current forecasts as CSV"""
     try:
-        forecasts = ForecastResult.objects.filter(
+        # Get both item and customer forecasts for export
+        item_forecasts = ItemForecast.objects.filter(
+            company=request.user.company
+        ).select_related('item').order_by('forecast_month', 'item__item_name')
+        
+        customer_forecasts = CustomerForecast.objects.filter(
             company=request.user.company
         ).select_related('item', 'customer').order_by('forecast_month', 'item__item_name')
         
-        return ExcelService.export_forecasts_to_csv(forecasts)
+        return ExcelService.export_forecasts_to_csv(item_forecasts, customer_forecasts)
         
     except Exception as e:
         logger.error(f"Error exporting forecasts: {e}")
@@ -474,11 +566,19 @@ def dashboard_stats(request):
         ).count()
         
         # Forecast statistics
-        total_forecasts = ForecastResult.objects.filter(company=company).count()
-        user_edited_forecasts = ForecastResult.objects.filter(
+        total_item_forecasts = ItemForecast.objects.filter(company=company).count()
+        total_customer_forecasts = CustomerForecast.objects.filter(company=company).count()
+        total_forecasts = total_item_forecasts + total_customer_forecasts
+        
+        user_edited_item_forecasts = ItemForecast.objects.filter(
             company=company,
             is_edited_by_user=True
         ).count()
+        user_edited_customer_forecasts = CustomerForecast.objects.filter(
+            company=company,
+            is_edited_by_user=True
+        ).count()
+        user_edited_forecasts = user_edited_item_forecasts + user_edited_customer_forecasts
         
         return Response({
             'total_sales': float(total_sales),

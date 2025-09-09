@@ -29,8 +29,15 @@ urlpatterns = [
     
     # Forecasting endpoints
     path('forecast/generate/', views.GenerateForecastView.as_view(), name='generate-forecast'),
-    path('forecast/results/', views.ForecastResultsView.as_view(), name='forecast-results'),
-    path('forecast/results/<int:pk>/', views.ForecastResultUpdateView.as_view(), name='forecast-result-detail'),
+    
+    # New forecast endpoints for ItemForecast and CustomerForecast
+    path('forecast/items/', views.ItemForecastView.as_view(), name='item-forecasts'),
+    path('forecast/items/<int:pk>/', views.ItemForecastUpdateView.as_view(), name='item-forecast-detail'),
+    path('forecast/customers/', views.CustomerForecastView.as_view(), name='customer-forecasts'),
+    path('forecast/customers/<int:pk>/', views.CustomerForecastUpdateView.as_view(), name='customer-forecast-detail'),
+    
+    # Legacy forecast endpoints removed - use /forecast/items/ and /forecast/customers/ instead
+    
     path('forecast/summary/', views.ForecastSummaryView.as_view(), name='forecast-summary'),
     path('forecast/download/', views.download_forecasts, name='download-forecasts'),
     

@@ -81,9 +81,11 @@ export default function ForecastsPage() {
     value: string;
   }>({ type: "item", value: "" });
 
-  // State for customer item requirements tab
-  const [selectedCustomerForRequirements, setSelectedCustomerForRequirements] =
-    useState<string>("all");
+  // State for customer forecasts tab - select item to view customer requirements
+  const [
+    selectedItemForCustomerRequirements,
+    setSelectedItemForCustomerRequirements,
+  ] = useState<string>("all");
 
   // Get unique items and customers for filters
   const uniqueItems = Array.from(
@@ -110,75 +112,16 @@ export default function ForecastsPage() {
       unit: sale.unit || "Pieces",
     }));
 
-  // Handle cell edit for forecast data
-  const handleCellEdit = async (row: any, field: string, value: number) => {
+  // Handle cell edit for forecast data - currently disabled as per new requirements
+  const handleCellEdit = async (_row: any, _field: string, _value: number) => {
     try {
-      const month = field; // field is already in the correct format (YYYY-MM)
-      const isItemTable = activeTab === "item-forecasts";
-
-      let forecastsToUpdate: ForecastResult[] = [];
-
-      if (isItemTable) {
-        // For item table, when a specific customer is selected
-        if (selectedCustomerForRequirements !== "all") {
-          const forecast = forecasts.find((f: any) => {
-            return (
-              f.item_name === row.name &&
-              f.customer_name === selectedCustomerForRequirements &&
-              f.forecast_month?.substring(0, 7) === month
-            );
-          });
-          if (forecast) forecastsToUpdate = [forecast];
-        } else {
-          throw new Error(
-            "Please select a specific customer to edit item forecasts"
-          );
-        }
-      } else {
-        // For customer table, find all forecasts for this customer-month combination
-        const forecasts_for_customer = forecasts.filter((f: any) => {
-          return (
-            f.customer_name === row.customer &&
-            f.forecast_month?.substring(0, 7) === month
-          );
-        });
-
-        if (forecasts_for_customer.length === 1) {
-          forecastsToUpdate = forecasts_for_customer;
-        } else if (forecasts_for_customer.length > 1) {
-          forecastsToUpdate = [forecasts_for_customer[0]];
-          notifications.show({
-            title: "Multiple Items Found",
-            message:
-              "Multiple items found for this customer-month. Only the first item was updated.",
-            color: "orange",
-          });
-        }
-      }
-
-      if (forecastsToUpdate.length === 0) {
-        throw new Error("No matching forecast found to update");
-      }
-
-      // Update each forecast
-      for (const forecast of forecastsToUpdate) {
-        if (forecast && forecast.id) {
-          const updateData = isItemTable
-            ? { edited_quantity: Number(value) }
-            : { edited_value: Number(value) };
-
-          await forecastService.updateForecastResult(forecast.id, updateData);
-        }
-      }
-
+      // Editing is currently disabled for the new structure
       notifications.show({
-        title: "Forecast Updated",
-        message: `${isItemTable ? "Quantity" : "Value"} updated successfully`,
-        color: "green",
+        title: "Editing Disabled",
+        message:
+          "Direct editing is currently disabled. Please regenerate forecasts for updates.",
+        color: "orange",
       });
-
-      // Refresh data in background
-      setTimeout(() => refreshForecasts(), 100);
     } catch (error: any) {
       console.error("Error updating forecast:", error);
       notifications.show({
@@ -189,27 +132,16 @@ export default function ForecastsPage() {
     }
   };
 
-  // Process data for item table
+  // Process data for item table - shows total item forecasts for different months
   const itemTableData = useMemo(() => {
     const itemData: Record<string, any> = {};
 
-    // Apply customer filter to sales data
-    const filteredSales = salesData.filter((record) => {
-      if (
-        selectedCustomerForRequirements !== "all" &&
-        record.customer_name !== selectedCustomerForRequirements
-      )
-        return false;
-      return true;
-    });
-
-    // Process historical sales data
-    filteredSales.forEach((record) => {
+    // Process historical sales data (aggregated across all customers)
+    salesData.forEach((record) => {
       const month = record.date.substring(0, 7);
       if (!itemData[record.item]) {
         itemData[record.item] = {
           name: record.item,
-          customer: record.customer_name,
           unit: record.unit || "Pieces",
           total_forecast: 0,
         };
@@ -220,24 +152,16 @@ export default function ForecastsPage() {
       itemData[record.item][month] += record.qty;
     });
 
-    // Process forecast data
+    // Process forecast data (aggregated across all customers)
     forecasts.forEach((forecast) => {
       if (!forecast?.item_name || !forecast?.forecast_month) return;
 
       const item = forecast.item_name;
       const month = forecast.forecast_month.substring(0, 7);
 
-      // Apply customer filter to forecasts
-      if (
-        selectedCustomerForRequirements !== "all" &&
-        forecast.customer_name !== selectedCustomerForRequirements
-      )
-        return;
-
       if (!itemData[item]) {
         itemData[item] = {
           name: item,
-          customer: forecast.customer_name,
           unit: "Pieces",
           total_forecast: 0,
         };
@@ -252,14 +176,22 @@ export default function ForecastsPage() {
     });
 
     return Object.values(itemData);
-  }, [salesData, forecasts, selectedCustomerForRequirements]);
+  }, [salesData, forecasts]);
 
-  // Process data for customer table
+  // Process data for customer table - shows item requirements for each customer
   const customerTableData = useMemo(() => {
     const customerData: Record<string, any> = {};
 
+    // Apply item filter to sales data
+    const filteredSales =
+      selectedItemForCustomerRequirements !== "all"
+        ? salesData.filter(
+            (record) => record.item === selectedItemForCustomerRequirements
+          )
+        : salesData;
+
     // Process historical sales data
-    salesData.forEach((record) => {
+    filteredSales.forEach((record) => {
       const month = record.date.substring(0, 7);
       if (!customerData[record.customer_name]) {
         customerData[record.customer_name] = {
@@ -270,12 +202,19 @@ export default function ForecastsPage() {
       if (!customerData[record.customer_name][month]) {
         customerData[record.customer_name][month] = 0;
       }
-      customerData[record.customer_name][month] += record.qty * record.rate;
+      customerData[record.customer_name][month] += record.qty;
     });
 
-    // Process forecast data
+    // Process forecast data (filtered by selected item)
     forecasts.forEach((forecast) => {
       if (!forecast?.customer_name || !forecast?.forecast_month) return;
+
+      // Apply item filter to forecasts
+      if (
+        selectedItemForCustomerRequirements !== "all" &&
+        forecast.item_name !== selectedItemForCustomerRequirements
+      )
+        return;
 
       const customer = forecast.customer_name;
       const month = forecast.forecast_month.substring(0, 7);
@@ -291,44 +230,26 @@ export default function ForecastsPage() {
         customerData[customer][`forecast_${month}`] = 0;
       }
 
-      customerData[customer][`forecast_${month}`] += forecast.final_value || 0;
-      customerData[customer].total_forecast += forecast.final_value || 0;
+      customerData[customer][`forecast_${month}`] +=
+        forecast.final_quantity || 0;
+      customerData[customer].total_forecast += forecast.final_quantity || 0;
     });
 
     return Object.values(customerData);
-  }, [salesData, forecasts]);
+  }, [salesData, forecasts, selectedItemForCustomerRequirements]);
 
   // Component for Items Forecast Table
   const ItemsForecastTable = () => {
     return (
       <div style={{ height: "600px" }}>
         <Stack gap="xl">
-          <Group>
-            <Title order={3} c="dark">
-              Items Forecast
-            </Title>
-
-            <Select
-              value={selectedCustomerForRequirements}
-              onChange={(value) =>
-                setSelectedCustomerForRequirements(value || "all")
-              }
-              data={[
-                { value: "all", label: "All Customers" },
-                ...uniqueCustomers.map((customer) => ({
-                  value: customer,
-                  label: customer,
-                })),
-              ]}
-              placeholder="Select Customer"
-              style={{ minWidth: 200 }}
-              searchable
-            />
-          </Group>
+          <Title order={3} c="dark">
+            Items Forecast - Total Item Forecasts
+          </Title>
           <RenderTable
             data={itemTableData}
             isItemTable={true}
-            isEditable={selectedCustomerForRequirements !== "all"}
+            isEditable={false}
             onCellEdit={handleCellEdit}
           />
         </Stack>
@@ -336,13 +257,32 @@ export default function ForecastsPage() {
     );
   };
 
-  const CustomerRevenueForecastTable = () => {
+  const CustomerForecastTable = () => {
     return (
       <div style={{ height: "600px" }}>
         <Stack gap="xl">
-          <Title order={3} c="dark">
-            Customer Revenue Forecast
-          </Title>
+          <Group>
+            <Title order={3} c="dark">
+              Customer Forecasts - Item Requirements by Customer
+            </Title>
+
+            <Select
+              value={selectedItemForCustomerRequirements}
+              onChange={(value) =>
+                setSelectedItemForCustomerRequirements(value || "all")
+              }
+              data={[
+                { value: "all", label: "All Items" },
+                ...uniqueItems.map((item) => ({
+                  value: item,
+                  label: item,
+                })),
+              ]}
+              placeholder="Select Item"
+              style={{ minWidth: 200 }}
+              searchable
+            />
+          </Group>
           <RenderTable
             data={customerTableData}
             isItemTable={false}
@@ -419,7 +359,9 @@ export default function ForecastsPage() {
       if (result.success) {
         notifications.show({
           title: "Success",
-          message: `Successfully generated ${result.forecasts_created} forecasts!`,
+          message: `Successfully generated ${
+            result.total_forecasts_created || 0
+          } forecasts!`,
           color: "green",
           icon: <IconTrendingUp size={16} />,
         });
@@ -446,17 +388,67 @@ export default function ForecastsPage() {
 
   const exportForecasts = async () => {
     try {
-      const blob = await forecastService.exportForecasts();
+      // Export current view data as CSV
+      let dataToExport: any[] = [];
+      let filename = "";
 
-      // Validate blob
-      if (!blob || blob.size === 0) {
-        throw new Error("Export file is empty");
+      if (activeTab === "item-forecasts") {
+        dataToExport = itemTableData;
+        filename = `item_forecasts_${
+          new Date().toISOString().split("T")[0]
+        }.csv`;
+      } else if (activeTab === "customer-forecasts") {
+        dataToExport = customerTableData;
+        filename = `customer_forecasts_${
+          selectedItemForCustomerRequirements !== "all"
+            ? selectedItemForCustomerRequirements + "_"
+            : ""
+        }${new Date().toISOString().split("T")[0]}.csv`;
+      } else {
+        // Export analytics data - combine both types
+        const itemData = itemAnalytics.map((item) => ({
+          type: "Item",
+          name: item.item_name,
+          total_predicted_quantity: item.total_predicted_quantity,
+          forecast_count: item.forecast_count,
+          customers: item.customers.join("; "),
+        }));
+        const customerData = customerAnalytics.map((customer) => ({
+          type: "Customer",
+          name: customer.customer_name,
+          total_predicted_quantity: customer.total_predicted_quantity,
+          forecast_count: customer.forecast_count,
+          customers: customer.items.join("; "), // Items for customers
+        }));
+        dataToExport = [...itemData, ...customerData];
+        filename = `forecast_analytics_${
+          new Date().toISOString().split("T")[0]
+        }.csv`;
       }
 
+      if (dataToExport.length === 0) {
+        throw new Error("No data available to export");
+      }
+
+      // Convert data to CSV
+      const headers = Object.keys(dataToExport[0]).join(",");
+      const rows = dataToExport.map((row) =>
+        Object.values(row)
+          .map((value) =>
+            typeof value === "string" && value.includes(",")
+              ? `"${value}"`
+              : value
+          )
+          .join(",")
+      );
+      const csvContent = [headers, ...rows].join("\n");
+
+      // Create and download file
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `forecasts_${new Date().toISOString().split("T")[0]}.csv`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
 
@@ -466,7 +458,7 @@ export default function ForecastsPage() {
 
       notifications.show({
         title: "Success",
-        message: "Forecasts exported successfully!",
+        message: "Current view exported successfully!",
         color: "green",
         icon: <IconDownload size={16} />,
       });
@@ -549,7 +541,7 @@ export default function ForecastsPage() {
         }}
       >
         <Title order={4} mb="md">
-          Top Customers by Revenue (Next 3 Months)
+          Top Customers by Quantity (Next 3 Months)
         </Title>
         <ResponsiveContainer width="100%" height={300}>
           <BarChart data={chartData}>
@@ -563,11 +555,11 @@ export default function ForecastsPage() {
             <YAxis />
             <Tooltip
               formatter={(value) => [
-                formatCurrency(Number(value)),
-                "Predicted Revenue",
+                `${Number(value).toFixed(0)} units`,
+                "Predicted Quantity",
               ]}
             />
-            <Bar dataKey="total_predicted_value" fill="#8b5cf6" />
+            <Bar dataKey="total_predicted_quantity" fill="#8b5cf6" />
           </BarChart>
         </ResponsiveContainer>
       </Box>
@@ -920,10 +912,10 @@ export default function ForecastsPage() {
               Items Forecasts
             </Tabs.Tab>
             <Tabs.Tab
-              value="customer-revenue"
+              value="customer-forecasts"
               leftSection={<IconUsers size={16} />}
             >
-              Customer Revenue Forecasts
+              Customer Forecasts
             </Tabs.Tab>
           </Tabs.List>
         </Tabs>
@@ -948,7 +940,7 @@ export default function ForecastsPage() {
         {/* Tab Content */}
         {activeTab === "analytics" && renderAnalytics()}
         {activeTab === "item-forecasts" && <ItemsForecastTable />}
-        {activeTab === "customer-revenue" && <CustomerRevenueForecastTable />}
+        {activeTab === "customer-forecasts" && <CustomerForecastTable />}
       </Box>
     </Box>
   );

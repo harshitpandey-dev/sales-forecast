@@ -86,38 +86,81 @@ class HistoricalSales(models.Model):
         return f"{self.item.item_name} - {self.customer.customer_name} - {self.date}"
 
 
-class ForecastResult(models.Model):
-    """Forecast results model"""
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='forecast_results')
-    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='forecast_results')
-    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='forecast_results')
+class ItemForecast(models.Model):
+    """Item forecast model - total forecast for items irrespective of customer"""
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='item_forecasts')
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='item_forecasts')
     
     forecast_month = models.DateField()  # first day of forecast month
-    predicted_quantity = models.PositiveIntegerField()  # Changed from DecimalField to PositiveIntegerField
-    predicted_value = models.DecimalField(max_digits=15, decimal_places=2)
+    predicted_quantity = models.PositiveIntegerField()
     
     # Edit fields for user modifications
-    edited_quantity = models.PositiveIntegerField(null=True, blank=True)  # Changed from DecimalField to PositiveIntegerField
-    edited_value = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    edited_quantity = models.PositiveIntegerField(null=True, blank=True)
     is_edited_by_user = models.BooleanField(default=False)
     
     # Versioning and metadata
     generation_month = models.DateField()  # first day of month forecast was generated
     generation_batch_id = models.UUIDField()
     history_months_used = models.IntegerField(default=0)
-    rate_reference_date = models.DateField(null=True, blank=True)
     
     # User tracking
-    edited_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='edited_forecasts')
+    edited_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='edited_item_forecasts')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'forecast_results'
+        db_table = 'item_forecasts'
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "item", "forecast_month", "generation_month"],
+                name="unique_item_forecast_per_month_generation"
+            )
+        ]
+        indexes = [
+            models.Index(fields=['company', 'forecast_month']),
+            models.Index(fields=['item', 'forecast_month']),
+            models.Index(fields=['generation_batch_id']),
+            models.Index(fields=['generation_month']),
+        ]
+
+    def __str__(self):
+        return f"{self.item.item_name} - {self.forecast_month}"
+    
+    @property
+    def final_quantity(self):
+        """Return edited quantity if available, otherwise predicted quantity"""
+        return self.edited_quantity if self.edited_quantity is not None else self.predicted_quantity
+
+
+class CustomerForecast(models.Model):
+    """Customer forecast model - customer-specific forecasts"""  
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='customer_forecasts')
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='customer_forecasts')
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='customer_forecasts')
+    
+    forecast_month = models.DateField()  # first day of forecast month
+    predicted_quantity = models.PositiveIntegerField()
+    
+    # Edit fields for user modifications
+    edited_quantity = models.PositiveIntegerField(null=True, blank=True)
+    is_edited_by_user = models.BooleanField(default=False)
+    
+    # Versioning and metadata
+    generation_month = models.DateField()  # first day of month forecast was generated
+    generation_batch_id = models.UUIDField()
+    history_months_used = models.IntegerField(default=0)
+    
+    # User tracking
+    edited_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='edited_customer_forecasts')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'customer_forecasts'
         constraints = [
             models.UniqueConstraint(
                 fields=["company", "customer", "item", "forecast_month", "generation_month"],
-                name="unique_forecast_per_month_generation"
+                name="unique_customer_forecast_per_month_generation"
             )
         ]
         indexes = [
@@ -135,11 +178,8 @@ class ForecastResult(models.Model):
     def final_quantity(self):
         """Return edited quantity if available, otherwise predicted quantity"""
         return self.edited_quantity if self.edited_quantity is not None else self.predicted_quantity
-    
-    @property
-    def final_value(self):
-        """Return edited value if available, otherwise predicted value"""
-        return self.edited_value if self.edited_value is not None else self.predicted_value
+
+
 
 
 class UploadAuditLog(models.Model):

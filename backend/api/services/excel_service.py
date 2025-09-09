@@ -78,12 +78,12 @@ class ExcelService:
             },
             {
                 'date': '2024-01-16', 
-                'invoice_number': 'INV-002',
-                'customer': 'XYZ Industries',
-                'item': 'Hex Nut M8',
-                'quantity': 500,
-                'unit': 'pcs',
-                'rate': 1.20,
+                'invoice_number': '',  # Empty invoice number example
+                'customer': 'N/A',  # N/A customer example
+                'item': 'Steel Rod 10mm',
+                'quantity': 25,
+                'unit': 'kg',
+                'rate': 0,  # Zero rate example
                 'total_value': '=E3*G3'  # Formula for total calculation
             }
         ]
@@ -207,17 +207,31 @@ class ExcelService:
         worksheet.add_data_validation(qty_validation)
         qty_validation.add(f"E2:E{ExcelService.MAX_ROWS + 1}")
         
-        # Rate validation (G2:G10001) - non-negative numbers
+        # Unit validation (F2:F10001) - dropdown with pcs, kg, bag
+        unit_validation = DataValidation(
+            type="list",
+            formula1='"pcs,kg,bag"',
+            allow_blank=False,
+            showErrorMessage=True,
+            errorTitle="Invalid Unit",
+            error="Unit must be one of: pcs, kg, bag",
+            promptTitle="Unit Selection",
+            prompt="Select from dropdown: pcs, kg, or bag"
+        )
+        worksheet.add_data_validation(unit_validation)
+        unit_validation.add(f"F2:F{ExcelService.MAX_ROWS + 1}")
+        
+        # Rate validation (G2:G10001) - non-negative numbers, can be blank (defaults to 0)
         rate_validation = DataValidation(
             type="decimal",
             operator="greaterThanOrEqual",
             formula1=0,
-            allow_blank=False,
+            allow_blank=True,  # Changed to allow blank (defaults to 0)
             showErrorMessage=True,
             errorTitle="Invalid Rate",
             error="Rate must be 0 or greater",
             promptTitle="Rate",
-            prompt="Enter a non-negative number"
+            prompt="Enter a non-negative number (leave blank for 0)"
         )
         worksheet.add_data_validation(rate_validation)
         rate_validation.add(f"G2:G{ExcelService.MAX_ROWS + 1}")
@@ -253,12 +267,12 @@ class ExcelService:
         instructions_data = [
             ['Field', 'Description', 'Format/Rules', 'Required', 'Example'],
             ['Date', 'Invoice/Sale date', 'YYYY-MM-DD, Not future dates', 'Yes', '2024-01-15'],
-            ['Invoice Number', 'Invoice number', 'Text, can be empty', 'No', 'INV-001'],
-            ['Customer', 'Customer company name', 'Text, case-insensitive matching', 'Yes', 'ABC Manufacturing'],
+            ['Invoice Number', 'Invoice number', 'Text, can be empty', 'No', 'INV-001 or empty'],
+            ['Customer', 'Customer company name', 'Text, use "N/A" for general items', 'No', 'ABC Manufacturing or N/A'],
             ['Item', 'Product/Item name', 'Text, case-insensitive matching', 'Yes', 'Hex Bolt M8x40'],
             ['Quantity', 'Quantity sold', 'Positive whole number > 0', 'Yes', '1000'],
-            ['Unit', 'Unit of measurement', 'Text (pcs, kg, ltr, etc.)', 'Yes', 'pcs'],
-            ['Rate', 'Price per unit', 'Number ≥ 0', 'Yes', '2.50'],
+            ['Unit', 'Unit of measurement', 'Must be pcs, kg, or bag', 'Yes', 'pcs'],
+            ['Rate', 'Price per unit', 'Number ≥ 0, defaults to 0', 'No', '2.50 or 0'],
             ['Total Value', 'Auto-calculated (quantity × rate)', 'Calculated automatically', 'Auto', '2500.00']
         ]
         
@@ -284,16 +298,21 @@ class ExcelService:
             ['IMPORTANT NOTES:'],
             ['• Maximum 10,000 rows per upload'],
             ['• Only upload files downloaded from this system'],
-            ['• Duplicate handling: Same (customer + item + invoice) will be overwritten if new data is complete'],
-            ['• All customer and item names are matched case-insensitive'],
-            ['• New customers and items will be created automatically'],
+            ['• REQUIRED FIELDS: Date, Item, Quantity, Unit (only these 4 are mandatory)'],
+            ['• Invoice Number: Can be empty'],
+            ['• Customer: Can be empty or "N/A" - will be used for item forecasts only'],
+            ['• Rate: Can be empty (defaults to 0), can be updated later'],
+            ['• Unit: Must be exactly "pcs", "kg", or "bag" (use dropdown)'],
+            ['• New items get default units: bag=1, pcs=1, kg=1'],
+            ['• For existing items, unit must match one of the item\'s valid units'],
             ['• Date validation: Future dates beyond today will be rejected'],
             ['• Total value is auto-calculated (quantity × rate)'],
             ['• Processing is done in chunks for better performance'],
             ['• Error reports will be provided for any invalid rows'],
             [''],
             ['USAGE INSTRUCTIONS:'],
-            ['• You can freely edit all cells in columns A-G (Date through Rate)'],
+            ['• You can freely edit all cells in columns A-G (Date through Rate)'],  
+            ['• Column F (Unit) has dropdown - select pcs, kg, or bag only'],
             ['• Column H (Total Value) auto-calculates when you enter Quantity and Rate'],
             ['• Copy-paste operations work normally - no protection restrictions'],
             ['• You can format cells, sort data, and use Excel features freely'],
@@ -638,7 +657,8 @@ class ExcelService:
         data = {}
         
         # First check if this is an empty row that somehow got through filtering
-        essential_fields = ['date', 'customer', 'item', 'quantity']
+        # Only Date, Item, Quantity, Unit are compulsory fields
+        essential_fields = ['date', 'item', 'quantity', 'unit']
         if all(pd.isna(row[field]) or str(row[field]).strip() == '' for field in essential_fields):
             # This is an empty row - should not have been processed
             return {
@@ -677,14 +697,15 @@ class ExcelService:
             logger.error(f"Date validation error: {e}")
             errors.append("Invalid date format")
         
-        # 2. Invoice number (optional, cleaned)
+        # 2. Invoice number (optional, can be empty)
         invoice_number = str(row.get('invoice_number', '')).strip()
-        data['invoice_number'] = invoice_number
+        data['invoice_number'] = invoice_number if invoice_number else ''
         
-        # 3. Customer validation (required, case-insensitive)
+        # 3. Customer validation (optional, can be empty or "N/A")
         customer_name = str(row.get('customer', '')).strip()
         if not customer_name:
-            errors.append("Customer name is required")
+            # Set to "N/A" if empty - will be used for item forecasts but not customer-specific forecasts
+            data['customer'] = 'N/A'
         else:
             # Clean customer name (basic normalization only)
             cleaned_customer = ExcelService._clean_string(customer_name)
@@ -714,17 +735,20 @@ class ExcelService:
         except (InvalidOperation, ValueError):
             errors.append("Invalid quantity format")
         
-        # 6. Unit validation (required)
-        unit = str(row.get('unit', '')).strip()
+        # 6. Unit validation (required, must be pcs, kg, or bag)
+        unit = str(row.get('unit', '')).strip().lower()
         if not unit:
             errors.append("Unit is required")
+        elif unit not in ['pcs', 'kg', 'bag']:
+            errors.append(f"Unit must be one of: pcs, kg, bag (got '{unit}')")
         else:
-            data['unit'] = unit.lower()
+            data['unit'] = unit
         
-        # 7. Rate validation (non-negative number)
+        # 7. Rate validation (optional, defaults to 0)
         try:
-            if pd.isna(row['rate']):
-                errors.append("Rate is required")
+            if pd.isna(row['rate']) or str(row['rate']).strip() == '':
+                # Default rate to 0 if empty
+                data['rate'] = Decimal('0')
             else:
                 rate = Decimal(str(row['rate']))
                 if rate < 0:
@@ -797,18 +821,29 @@ class ExcelService:
         
         with transaction.atomic():
             for row_data in valid_rows:
-                # Get or create customer
-                customer, _ = Customer.objects.get_or_create(
-                    company=company,
-                    customer_name__iexact=row_data['customer'],
-                    defaults={'customer_name': row_data['customer']}
-                )
+                # Get or create customer (skip if customer is "N/A")
+                if row_data['customer'] == 'N/A':
+                    # Create a default N/A customer for item-only forecasts
+                    customer, _ = Customer.objects.get_or_create(
+                        company=company,
+                        customer_name='N/A',
+                        defaults={'customer_name': 'N/A'}
+                    )
+                else:
+                    customer, _ = Customer.objects.get_or_create(
+                        company=company,
+                        customer_name__iexact=row_data['customer'],
+                        defaults={'customer_name': row_data['customer']}
+                    )
                 
-                # Get or create item
-                item, _ = Item.objects.get_or_create(
+                # Get or create item with default units for new items
+                item, item_created = Item.objects.get_or_create(
                     company=company,
                     item_name__iexact=row_data['item'],
-                    defaults={'item_name': row_data['item']}
+                    defaults={
+                        'item_name': row_data['item'],
+                        'item_units': {'bag': 1, 'pcs': 1, 'kg': 1}  # Default units for new items
+                    }
                 )
                 
                 # Handle duplicates based on (customer, item, invoice_number)
@@ -1154,6 +1189,7 @@ class ExcelService:
         1. Same invoice number with same customer and same date must have different items
         2. Same invoice number cannot span multiple dates
         3. One invoice number can go to only one customer
+        4. For existing items, unit must be one of the item's valid units
         
         Args:
             valid_rows: List of validated row data
@@ -1166,6 +1202,34 @@ class ExcelService:
         final_valid_rows = []
         error_count = 0
         
+        # Track errors for each row
+        row_errors = {}
+        
+        # First, validate unit compatibility for existing items
+        for i, row_data in enumerate(valid_rows):
+            try:
+                # Check if item already exists
+                existing_item = Item.objects.filter(
+                    company=company,
+                    item_name__iexact=row_data['item']
+                ).first()
+                
+                if existing_item and existing_item.item_units:
+                    # Check if the unit is valid for this existing item
+                    valid_units = list(existing_item.item_units.keys())
+                    if row_data['unit'] not in valid_units:
+                        error_msg = f"Unit '{row_data['unit']}' is not valid for item '{row_data['item']}'. Valid units: {', '.join(valid_units)}"
+                        if i not in row_errors:
+                            row_errors[i] = []
+                        row_errors[i].append(error_msg)
+                        
+            except Exception as e:
+                logger.error(f"Error validating unit for item '{row_data.get('item', '')}': {e}")
+                error_msg = f"Error validating unit for item '{row_data.get('item', '')}'"
+                if i not in row_errors:
+                    row_errors[i] = []
+                row_errors[i].append(error_msg)
+        
         # Group data by invoice number for validation
         invoice_groups = {}
         for i, row_data in enumerate(valid_rows):
@@ -1174,9 +1238,6 @@ class ExcelService:
                 if invoice_no not in invoice_groups:
                     invoice_groups[invoice_no] = []
                 invoice_groups[invoice_no].append((i, row_data))
-        
-        # Track errors for each row
-        row_errors = {}
         
         # Validate each invoice group
         for invoice_no, invoice_rows in invoice_groups.items():
