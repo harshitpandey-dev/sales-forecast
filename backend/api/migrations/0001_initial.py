@@ -99,10 +99,11 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('date', models.DateField()),
-                ('inv_no', models.CharField(max_length=100)),
+                ('inv_no', models.CharField(blank=True, max_length=100, null=True)),
                 ('qty', models.PositiveIntegerField()),
-                ('unit', models.CharField(default='Pieces', max_length=50)),
-                ('rate', models.DecimalField(decimal_places=2, max_digits=10)),
+                ('unit', models.CharField(default='pcs', max_length=50)),
+                ('rate', models.DecimalField(decimal_places=2, max_digits=15)),
+                ('total_value', models.DecimalField(decimal_places=2, max_digits=15)),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
                 ('updated_at', models.DateTimeField(auto_now=True)),
                 ('company', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='historical_sales', to='api.company')),
@@ -180,23 +181,17 @@ class Migration(migrations.Migration):
             name='UploadAuditLog',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('original_filename', models.CharField(max_length=255)),
-                ('file_size', models.PositiveIntegerField()),
-                ('records_processed', models.PositiveIntegerField(default=0)),
-                ('records_created', models.PositiveIntegerField(default=0)),
-                ('records_updated', models.PositiveIntegerField(default=0)),
-                ('records_failed', models.PositiveIntegerField(default=0)),
-                ('processing_time_seconds', models.FloatField(null=True)),
-                ('status', models.CharField(choices=[('processing', 'Processing'), ('completed', 'Completed'), ('failed', 'Failed')], default='processing', max_length=20)),
-                ('error_message', models.TextField(blank=True)),
+                ('filename', models.CharField(max_length=255)),
+                ('file_path', models.CharField(blank=True, max_length=500, null=True)),
+                ('total_rows', models.IntegerField()),
+                ('accepted_rows', models.IntegerField()),
+                ('rejected_rows', models.IntegerField()),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('updated_at', models.DateTimeField(auto_now=True)),
                 ('company', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='upload_logs', to='api.company')),
-                ('uploaded_by', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='uploads', to=settings.AUTH_USER_MODEL)),
+                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='upload_logs', to=settings.AUTH_USER_MODEL)),
             ],
             options={
                 'db_table': 'upload_audit_logs',
-                'ordering': ['-created_at'],
             },
         ),
         
@@ -205,17 +200,29 @@ class Migration(migrations.Migration):
             name='UploadErrorLog',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('row_number', models.PositiveIntegerField()),
-                ('error_type', models.CharField(max_length=100)),
-                ('error_message', models.TextField()),
-                ('row_data', models.JSONField()),
+                ('row_number', models.IntegerField()),
+                ('error_reason', models.TextField()),
+                ('row_data', models.JSONField(blank=True, null=True)),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
                 ('upload_log', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='error_logs', to='api.uploadauditlog')),
             ],
             options={
                 'db_table': 'upload_error_logs',
-                'ordering': ['row_number'],
             },
+        ),
+        
+        # Add indexes
+        migrations.AddIndex(
+            model_name='uploadauditlog',
+            index=models.Index(fields=['company', 'created_at'], name='api_uploadauditlog_company_created_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='uploadauditlog',
+            index=models.Index(fields=['user', 'created_at'], name='api_uploadauditlog_user_created_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='uploaderrorlog',
+            index=models.Index(fields=['upload_log', 'created_at'], name='api_uploaderrorlog_upload_created_idx'),
         ),
         
         # Add unique constraints
