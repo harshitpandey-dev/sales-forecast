@@ -112,7 +112,8 @@ class HistoricalSalesSerializer(serializers.ModelSerializer):
 
     def get_item(self, obj):
         return {
-            'item_name': obj.item.item_name
+            'item_name': obj.item.item_name,
+            'item_units': obj.item.item_units
         }
 
     def get_customer(self, obj):
@@ -120,7 +121,54 @@ class HistoricalSalesSerializer(serializers.ModelSerializer):
             'customer_name': obj.customer.customer_name
         }
 
+    def to_internal_value(self, data):
+        """Override to handle nested customer and item data during updates"""
+        # Let the parent handle the basic validation first
+        internal_data = super().to_internal_value(data)
+        
+        # Handle customer nested data
+        if 'customer' in data:
+            customer_data = data['customer']
+            if isinstance(customer_data, dict) and 'customer_name' in customer_data:
+                internal_data['customer'] = customer_data
+        
+        # Handle item nested data  
+        if 'item' in data:
+            item_data = data['item']
+            if isinstance(item_data, dict) and 'item_name' in item_data:
+                internal_data['item'] = item_data
+                
+        return internal_data
+
     def update(self, instance, validated_data):
+        # Handle nested customer update
+        if 'customer' in validated_data:
+            customer_data = validated_data.pop('customer')
+            if isinstance(customer_data, dict) and 'customer_name' in customer_data:
+                customer_name = customer_data['customer_name']
+                try:
+                    customer = Customer.objects.get(
+                        company=instance.company, 
+                        customer_name=customer_name
+                    )
+                    validated_data['customer'] = customer
+                except Customer.DoesNotExist:
+                    raise serializers.ValidationError(f"Customer '{customer_name}' not found")
+        
+        # Handle nested item update
+        if 'item' in validated_data:
+            item_data = validated_data.pop('item')
+            if isinstance(item_data, dict) and 'item_name' in item_data:
+                item_name = item_data['item_name']
+                try:
+                    item = Item.objects.get(
+                        company=instance.company, 
+                        item_name=item_name
+                    )
+                    validated_data['item'] = item
+                except Item.DoesNotExist:
+                    raise serializers.ValidationError(f"Item '{item_name}' not found")
+        
         # Calculate total_value when updating
         if 'qty' in validated_data or 'rate' in validated_data:
             qty = validated_data.get('qty', instance.qty)

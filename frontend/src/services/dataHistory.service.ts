@@ -119,7 +119,7 @@ export interface HistoricalSalesRecord {
   date: string;
   inv_no: string;
   customer: { customer_name: string };
-  item: { item_name: string };
+  item: { item_name: string; item_units: { [key: string]: number } };
   qty: number;
   unit: string;
   rate: number;

@@ -38,13 +38,13 @@ export interface DashboardData {
   salesTrend: SalesTrendData[];
 }
 
-// Historical sales data structure (from backend API)
 export interface HistoricalSalesRecord {
   id: number;
   date: string; // ISO date string
   inv_no?: string;
   item: {
     item_name: string;
+    item_units: { [key: string]: number };
   };
   customer: {
     customer_name: string;

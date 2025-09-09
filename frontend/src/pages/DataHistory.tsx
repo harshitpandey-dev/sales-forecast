@@ -41,9 +41,11 @@ import {
   dataHistoryService,
   HistoricalSalesRecord,
 } from "../services/dataHistory.service";
-
-// Use the interface from the service
-type SalesRecord = HistoricalSalesRecord;
+import {
+  masterDataService,
+  type Item,
+  type Customer,
+} from "../services/masterData.service";
 
 interface Filters {
   search: string;
@@ -56,7 +58,7 @@ interface Filters {
 }
 
 interface EditedRecord {
-  [key: number]: Partial<SalesRecord>;
+  [key: number]: Partial<HistoricalSalesRecord>;
 }
 
 type SortField =
@@ -97,8 +99,10 @@ export default function DataHistoryPage() {
     };
   }, []);
 
-  const [records, setRecords] = useState<SalesRecord[]>([]);
-  const [filteredRecords, setFilteredRecords] = useState<SalesRecord[]>([]);
+  const [records, setRecords] = useState<HistoricalSalesRecord[]>([]);
+  const [filteredRecords, setFilteredRecords] = useState<
+    HistoricalSalesRecord[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [searchLoading, setSearchLoading] = useState(false);
   const [activePage, setActivePage] = useState(1);
@@ -137,12 +141,30 @@ export default function DataHistoryPage() {
   const [uniqueCustomers, setUniqueCustomers] = useState<string[]>([]);
   const [uniqueItems, setUniqueItems] = useState<string[]>([]);
 
+  // Master data for dropdowns
+  const [allCustomers, setAllCustomers] = useState<Customer[]>([]);
+  const [allItems, setAllItems] = useState<Item[]>([]);
+
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat("en-IN", {
       style: "currency",
       currency: "INR",
       maximumFractionDigits: 2,
     }).format(amount);
+  };
+
+  // Load master data for dropdowns
+  const fetchMasterData = async () => {
+    try {
+      const [customers, items] = await Promise.all([
+        masterDataService.getCustomers(),
+        masterDataService.getItems(),
+      ]);
+      setAllCustomers(customers);
+      setAllItems(items);
+    } catch (error) {
+      console.error("Error fetching master data:", error);
+    }
   };
 
   // Load data from backend
@@ -206,6 +228,7 @@ export default function DataHistoryPage() {
 
   useEffect(() => {
     fetchData();
+    fetchMasterData();
   }, []);
 
   // Sorting functions
@@ -332,8 +355,8 @@ export default function DataHistoryPage() {
                   bValue = new Date(b.date || 0).getTime();
                   break;
                 default:
-                  aValue = a[sortField as keyof SalesRecord] || "";
-                  bValue = b[sortField as keyof SalesRecord] || "";
+                  aValue = a[sortField as keyof HistoricalSalesRecord] || "";
+                  bValue = b[sortField as keyof HistoricalSalesRecord] || "";
               }
 
               if (typeof aValue === "string" && typeof bValue === "string") {
@@ -416,7 +439,7 @@ export default function DataHistoryPage() {
             changes.rate !== undefined ? changes.rate : originalRecord.rate;
           const total_value = Math.round(qty * rate * 100) / 100; // Round to 2 decimal places
 
-          const updateData = {
+          const updateData: any = {
             date: originalRecord.date,
             inv_no: originalRecord.inv_no || "",
             qty: qty,
@@ -425,6 +448,14 @@ export default function DataHistoryPage() {
             rate: rate,
             total_value: total_value,
           };
+
+          if (changes.customer) {
+            updateData.customer = changes.customer;
+          }
+
+          if (changes.item) {
+            updateData.item = changes.item;
+          }
 
           await dataHistoryService.updateHistoricalSales(recordId, updateData);
           successCount++;
@@ -495,14 +526,17 @@ export default function DataHistoryPage() {
     closeWarningModal();
   };
 
-  const handleCellDoubleClick = (record: SalesRecord, field: string) => {
-    if (!["qty", "unit", "rate"].includes(field)) return;
+  const handleCellDoubleClick = (
+    record: HistoricalSalesRecord,
+    field: string
+  ) => {
+    if (!["qty", "unit", "rate", "customer_name", "item_name"].includes(field))
+      return;
 
     setEditingCell({ recordId: record.id, field });
   };
 
   const handleCellChange = (recordId: number, field: string, value: any) => {
-    // Get the original record to compare values
     const originalRecord = records.find((r) => r.id === recordId);
     if (!originalRecord) return;
 
@@ -518,6 +552,12 @@ export default function DataHistoryPage() {
       case "rate":
         originalValue = originalRecord.rate;
         break;
+      case "customer_name":
+        originalValue = originalRecord.customer?.customer_name;
+        break;
+      case "item_name":
+        originalValue = originalRecord.item?.item_name;
+        break;
       default:
         originalValue = "";
     }
@@ -529,17 +569,36 @@ export default function DataHistoryPage() {
       const newEditedRecords = { ...prev };
 
       if (hasChanged) {
-        // Value changed, add to edited records
-        newEditedRecords[recordId] = {
-          ...newEditedRecords[recordId],
-          [field]: value,
-        };
+        if (!newEditedRecords[recordId]) {
+          newEditedRecords[recordId] = {} as Partial<HistoricalSalesRecord>;
+        }
+
+        if (field === "customer_name") {
+          newEditedRecords[recordId].customer = { customer_name: value };
+        } else if (field === "item_name") {
+          const currentItem =
+            newEditedRecords[recordId].item || originalRecord.item;
+          newEditedRecords[recordId].item = {
+            item_name: value,
+            item_units: currentItem.item_units || {},
+          };
+        } else {
+          (newEditedRecords[recordId] as any)[field] = value;
+        }
       } else {
         // Value reverted to original, remove from edited records
         if (newEditedRecords[recordId]) {
-          delete newEditedRecords[recordId][field as keyof SalesRecord];
+          if (field === "customer_name") {
+            newEditedRecords[recordId] = { ...newEditedRecords[recordId] };
+            delete newEditedRecords[recordId].customer;
+          } else if (field === "item_name") {
+            newEditedRecords[recordId] = { ...newEditedRecords[recordId] };
+            delete newEditedRecords[recordId].item;
+          } else {
+            newEditedRecords[recordId] = { ...newEditedRecords[recordId] };
+            delete (newEditedRecords[recordId] as any)[field];
+          }
 
-          // If no more fields are edited for this record, remove the record entirely
           if (Object.keys(newEditedRecords[recordId]).length === 0) {
             delete newEditedRecords[recordId];
           }
@@ -628,15 +687,28 @@ export default function DataHistoryPage() {
   };
 
   const getDisplayValue = (
-    record: SalesRecord,
+    record: HistoricalSalesRecord,
     field: string
   ): string | number => {
     try {
       const edited = editedRecords[record.id];
-      if (edited && field in edited) {
-        return edited[field as keyof SalesRecord] as string | number;
+
+      // Handle edited values with proper nested structure
+      if (edited) {
+        if (field === "customer_name" && edited.customer) {
+          return edited.customer.customer_name;
+        }
+        if (field === "item_name" && edited.item) {
+          return edited.item.item_name;
+        }
+        if (field in edited) {
+          return edited[field as keyof HistoricalSalesRecord] as
+            | string
+            | number;
+        }
       }
 
+      // Return original values
       switch (field) {
         case "customer_name":
           return record.customer?.customer_name || "";
@@ -657,7 +729,8 @@ export default function DataHistoryPage() {
       console.warn(`Error getting display value for field ${field}:`, error);
       return "";
     }
-  }; // Pagination
+  };
+
   const totalPages = Math.ceil(filteredRecords.length / recordsPerPage);
   const startIndex = (activePage - 1) * recordsPerPage;
   const endIndex = startIndex + recordsPerPage;
@@ -962,23 +1035,81 @@ export default function DataHistoryPage() {
                         {getDisplayValue(record, "inv_no")}
                       </Badge>
                     </Table.Td>{" "}
-                    <Table.Td>
-                      <Text
-                        size="sm"
-                        lineClamp={1}
-                        title={record.customer.customer_name}
-                      >
-                        {record.customer.customer_name}
-                      </Text>
+                    <Table.Td
+                      onDoubleClick={() =>
+                        handleCellDoubleClick(record, "customer_name")
+                      }
+                    >
+                      {editingCell?.recordId === record.id &&
+                      editingCell?.field === "customer_name" ? (
+                        <Select
+                          value={
+                            getDisplayValue(record, "customer_name") as string
+                          }
+                          onChange={(value) =>
+                            handleCellChange(
+                              record.id,
+                              "customer_name",
+                              value || ""
+                            )
+                          }
+                          onBlur={() => setEditingCell(null)}
+                          data={allCustomers.map((customer) => ({
+                            value: customer.customer_name,
+                            label: customer.customer_name,
+                          }))}
+                          searchable
+                          autoFocus
+                          size="xs"
+                        />
+                      ) : (
+                        <Text
+                          size="sm"
+                          lineClamp={1}
+                          title={
+                            getDisplayValue(record, "customer_name") as string
+                          }
+                          style={{ cursor: "pointer" }}
+                        >
+                          {getDisplayValue(record, "customer_name")}
+                        </Text>
+                      )}
                     </Table.Td>
-                    <Table.Td>
-                      <Text
-                        size="sm"
-                        lineClamp={1}
-                        title={record.item.item_name}
-                      >
-                        {record.item.item_name}
-                      </Text>
+                    <Table.Td
+                      onDoubleClick={() =>
+                        handleCellDoubleClick(record, "item_name")
+                      }
+                    >
+                      {editingCell?.recordId === record.id &&
+                      editingCell?.field === "item_name" ? (
+                        <Select
+                          value={getDisplayValue(record, "item_name") as string}
+                          onChange={(value) =>
+                            handleCellChange(
+                              record.id,
+                              "item_name",
+                              value || ""
+                            )
+                          }
+                          onBlur={() => setEditingCell(null)}
+                          data={allItems.map((item) => ({
+                            value: item.item_name,
+                            label: item.item_name,
+                          }))}
+                          searchable
+                          autoFocus
+                          size="xs"
+                        />
+                      ) : (
+                        <Text
+                          size="sm"
+                          lineClamp={1}
+                          title={getDisplayValue(record, "item_name") as string}
+                          style={{ cursor: "pointer" }}
+                        >
+                          {getDisplayValue(record, "item_name")}
+                        </Text>
+                      )}
                     </Table.Td>
                     <Table.Td
                       onDoubleClick={() => handleCellDoubleClick(record, "qty")}
@@ -1026,10 +1157,10 @@ export default function DataHistoryPage() {
                     >
                       {editingCell?.recordId === record.id &&
                       editingCell?.field === "unit" ? (
-                        <TextInput
+                        <Select
                           value={getDisplayValue(record, "unit") as string}
-                          onChange={(e) =>
-                            handleCellChange(record.id, "unit", e.target.value)
+                          onChange={(value) =>
+                            handleCellChange(record.id, "unit", value)
                           }
                           onBlur={() => setEditingCell(null)}
                           onKeyDown={(e) => {
@@ -1037,6 +1168,18 @@ export default function DataHistoryPage() {
                           }}
                           autoFocus
                           size="xs"
+                          data={
+                            Object.entries(
+                              allItems?.find(
+                                (item) =>
+                                  item.item_name === record?.item?.item_name
+                              )?.item_units!
+                            )?.map((item) => ({
+                              value: item[0],
+                              label: item[0],
+                            })) || [{ value: "", label: "No units" }]
+                          }
+                          searchable
                         />
                       ) : (
                         <Text size="sm" style={{ cursor: "pointer" }}>
