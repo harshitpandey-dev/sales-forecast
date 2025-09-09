@@ -1,4 +1,4 @@
-import React, { ReactNode, useState } from "react";
+import { ReactNode, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
   AppShell,
@@ -23,7 +23,6 @@ import {
   IconChartLine,
   IconHistory,
   IconLogout,
-  IconUser,
   IconSettings,
   IconChevronLeft,
   IconChevronRight,
@@ -40,6 +39,7 @@ const navigation = [
   { label: "Forecasts", icon: IconChartLine, path: "/forecasts" },
   { label: "Data History", icon: IconHistory, path: "/history" },
   { label: "Upload Data", icon: IconUpload, path: "/upload" },
+  { label: "Master Data", icon: IconSettings, path: "/masterdata" },
 ];
 
 export default function AppLayout({ children }: AppLayoutProps) {

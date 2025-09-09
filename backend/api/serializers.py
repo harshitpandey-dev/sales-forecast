@@ -67,13 +67,36 @@ class UserSerializer(serializers.ModelSerializer):
 class ItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = Item
-        fields = ['id', 'item_name', 'created_at']
+        fields = ['id', 'item_name', 'item_units', 'created_at']
 
 
 class CustomerSerializer(serializers.ModelSerializer):
     class Meta:
         model = Customer
         fields = ['id', 'customer_name', 'created_at']
+
+
+class ItemCreateUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Item
+        fields = ['item_name', 'item_units']
+    
+    def create(self, validated_data):
+        # Set default units if not provided
+        if 'item_units' not in validated_data or not validated_data['item_units']:
+            validated_data['item_units'] = {'bag': 1, 'pcs': 1, 'kg': 1}
+        validated_data['company'] = self.context['request'].user.company
+        return super().create(validated_data)
+
+
+class CustomerCreateUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Customer
+        fields = ['customer_name']
+    
+    def create(self, validated_data):
+        validated_data['company'] = self.context['request'].user.company
+        return super().create(validated_data)
 
 
 class HistoricalSalesSerializer(serializers.ModelSerializer):

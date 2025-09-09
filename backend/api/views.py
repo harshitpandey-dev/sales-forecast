@@ -19,7 +19,8 @@ from .serializers import (
     UserRegistrationSerializer, UserLoginSerializer, UserSerializer,
     ItemSerializer, CustomerSerializer, HistoricalSalesSerializer,
     HistoricalSalesCreateSerializer, ForecastResultSerializer,
-    ForecastGenerationSerializer
+    ForecastGenerationSerializer, ItemCreateUpdateSerializer, 
+    CustomerCreateUpdateSerializer
 )
 from .services.forecasting_service import ForecastingService
 from .services.excel_service import ExcelService
@@ -346,6 +347,52 @@ class CustomerListView(generics.ListAPIView):
 
     def get_queryset(self):
         return Customer.objects.filter(company=self.request.user.company).order_by('customer_name')
+
+
+class ItemCreateView(generics.CreateAPIView):
+    """Create a new item for the user's company"""
+    serializer_class = ItemCreateUpdateSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+
+class ItemUpdateView(generics.RetrieveUpdateAPIView):
+    """Update an existing item"""
+    serializer_class = ItemCreateUpdateSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return Item.objects.filter(company=self.request.user.company)
+
+
+class ItemDeleteView(generics.DestroyAPIView):
+    """Delete an existing item"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return Item.objects.filter(company=self.request.user.company)
+
+
+class CustomerCreateView(generics.CreateAPIView):
+    """Create a new customer for the user's company"""
+    serializer_class = CustomerCreateUpdateSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+
+class CustomerUpdateView(generics.RetrieveUpdateAPIView):
+    """Update an existing customer"""
+    serializer_class = CustomerCreateUpdateSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return Customer.objects.filter(company=self.request.user.company)
+
+
+class CustomerDeleteView(generics.DestroyAPIView):
+    """Delete an existing customer"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return Customer.objects.filter(company=self.request.user.company)
 
 
 class HistoricalSalesView(generics.ListAPIView):

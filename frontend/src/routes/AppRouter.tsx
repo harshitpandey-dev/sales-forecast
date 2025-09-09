@@ -13,6 +13,7 @@ import Dashboard from "../pages/Dashboard";
 import UploadPage from "../pages/Upload";
 import ForecastsPage from "../pages/Forecasts";
 import DataHistoryPage from "../pages/DataHistory";
+import MasterDataPage from "../pages/MasterData";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -92,6 +93,16 @@ export default function AppRouter() {
           <ProtectedRoute>
             <AppLayout>
               <DataHistoryPage />
+            </AppLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/masterdata"
+        element={
+          <ProtectedRoute>
+            <AppLayout>
+              <MasterDataPage />
             </AppLayout>
           </ProtectedRoute>
         }

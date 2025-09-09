@@ -931,7 +931,7 @@ export default function ForecastsPage() {
 
       {/* Content Area */}
       <Box style={{ flex: 1, overflowY: "auto", padding: "1.5rem" }}>
-        {error && (
+        {/* {error && (
           <Alert
             variant="light"
             color="red"
@@ -943,7 +943,7 @@ export default function ForecastsPage() {
           >
             {error}
           </Alert>
-        )}
+        )} */}
 
         {/* Tab Content */}
         {activeTab === "analytics" && renderAnalytics()}

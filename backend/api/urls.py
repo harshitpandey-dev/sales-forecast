@@ -36,7 +36,13 @@ urlpatterns = [
     
     # Master data endpoints
     path('items/', views.ItemListView.as_view(), name='items-list'),
+    path('items/create/', views.ItemCreateView.as_view(), name='items-create'),
+    path('items/<int:pk>/', views.ItemUpdateView.as_view(), name='items-update'),
+    path('items/<int:pk>/delete/', views.ItemDeleteView.as_view(), name='items-delete'),
     path('customers/', views.CustomerListView.as_view(), name='customers-list'),
+    path('customers/create/', views.CustomerCreateView.as_view(), name='customers-create'),
+    path('customers/<int:pk>/', views.CustomerUpdateView.as_view(), name='customers-update'),
+    path('customers/<int:pk>/delete/', views.CustomerDeleteView.as_view(), name='customers-delete'),
     path('historical-sales/', views.HistoricalSalesView.as_view(), name='historical-sales'),
     path('historical-sales/<int:pk>/', views.HistoricalSalesDetailView.as_view(), name='historical-sales-detail'),
     

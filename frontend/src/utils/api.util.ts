@@ -20,7 +20,7 @@ export interface ApiError {
 }
 
 // Base API configuration
-const API_BASE_URL = import.meta.env.VITE_API_URL || "";
+const API_BASE_URL = import.meta.env.VITE_API_URL || "/api";
 
 // Create axios instance
 const createApiInstance = (): AxiosInstance => {

@@ -3,6 +3,7 @@ export { default as authService } from "./auth.service";
 export { default as uploadService } from "./upload.service";
 export { default as forecastService } from "./forecast.service";
 export { default as dataHistoryService } from "./dataHistory.service";
+export { masterDataService } from "./masterData.service";
 
 // Export types for convenience
 export type {
@@ -41,3 +42,12 @@ export type {
   DataRecordFilters,
   HistoryStats,
 } from "./dataHistory.service";
+
+export type {
+  Item,
+  Customer,
+  CreateItemRequest,
+  CreateCustomerRequest,
+  UpdateItemRequest,
+  UpdateCustomerRequest,
+} from "./masterData.service";

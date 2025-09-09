@@ -33,6 +33,7 @@ class Item(models.Model):
     """Item model for products"""
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='items')
     item_name = models.CharField(max_length=255)
+    item_units = models.JSONField(default=dict, help_text="Units for this item (e.g., {'bag': 50, 'pcs': 1, 'kg': 25})")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
