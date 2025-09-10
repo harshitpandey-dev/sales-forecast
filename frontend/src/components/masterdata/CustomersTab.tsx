@@ -262,7 +262,7 @@ export default function CustomersTab({}: CustomersTabProps) {
                 {customers.map((customer: Customer) => (
                   <Table.Tr key={customer.id}>
                     <Table.Td>
-                      <Text fw={500}>{customer.customer_name}</Text>
+                      <Text fw={400}>{customer.customer_name}</Text>
                     </Table.Td>
                     <Table.Td>
                       <Text size="sm" c="dimmed">
