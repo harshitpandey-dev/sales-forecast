@@ -696,10 +696,11 @@ class ExcelService:
             data['customer'] = cleaned_customer
         
         # 4. Item validation (required, case-insensitive)
-        item_name = str(row.get('item', '')).strip()
-        if not item_name:
+        item_value = row.get('item', '')
+        if pd.isna(item_value) or str(item_value).strip().lower() in ['nan', '']:
             errors.append("Item name is required")
         else:
+            item_name = str(item_value).strip()
             # Clean item name (basic normalization only)
             cleaned_item = ExcelService._clean_string(item_name)
             data['item'] = cleaned_item
@@ -841,11 +842,17 @@ class ExcelService:
                         # This allows for item-only sales data without specific customer attribution
                         
                         # Get or create item - fix the item_units field issue
+                        # Additional safety check to prevent creating "nan" items
+                        item_name = str(row_data['item']).strip()
+                        if not item_name or item_name.lower() == 'nan':
+                            logger.error(f"Skipping row {row_index + 1} - invalid item name: {item_name}")
+                            continue
+                            
                         item, item_created = Item.objects.get_or_create(
                             company=company,
-                            item_name__iexact=row_data['item'],
+                            item_name__iexact=item_name,
                             defaults={
-                                'item_name': row_data['item'],
+                                'item_name': item_name,
                                 'item_units': {'bag': 1, 'pcs': 1, 'kg': 1}  
                             }
                         )
