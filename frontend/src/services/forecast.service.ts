@@ -224,8 +224,6 @@ class ForecastService {
         return [];
       }
 
-      console.log({ forecasts });
-
       const itemMap = new Map<string, ItemForecastAnalytics>();
 
       forecasts.forEach((forecast) => {
@@ -354,8 +352,6 @@ class ForecastService {
         });
       }
 
-      console.log({ itemForecasts });
-
       // Process item forecasts
       if (Array.isArray(itemForecasts)) {
         itemForecasts.forEach((forecast) => {
@@ -366,10 +362,8 @@ class ForecastService {
           const existing = monthlyData.get(month);
 
           if (existing) {
-            console.log(1, { month });
             existing.forecast_quantity += forecast.final_quantity || 0;
           } else {
-            console.log(2, { month });
             monthlyData.set(month, {
               month,
               historical_quantity: 0,
@@ -378,9 +372,6 @@ class ForecastService {
           }
         });
       }
-
-      console.log({ monthlyData });
-
       return Array.from(monthlyData.values()).sort((a, b) =>
         a.month.localeCompare(b.month)
       );

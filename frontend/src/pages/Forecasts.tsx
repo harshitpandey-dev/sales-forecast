@@ -370,7 +370,9 @@ export default function ForecastsPage() {
         const firstItem = forecastResults?.item_forecasts[0].item_name;
         setSelectedFilter({ type: "item", value: firstItem });
 
-        setItemAnalytics(forecastService.processItemAnalytics(itemForecasts));
+        setItemAnalytics(
+          forecastService.processItemAnalytics(forecastResults?.item_forecasts)
+        );
       }
 
       if (
@@ -672,8 +674,6 @@ export default function ForecastsPage() {
       trendData.some(
         (d) => d.historical_quantity > 0 || d.forecast_quantity > 0
       );
-
-    console.log({ trendData });
 
     return (
       <Card shadow="sm" padding="lg" radius="md">
