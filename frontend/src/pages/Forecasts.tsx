@@ -91,7 +91,6 @@ export default function ForecastsPage() {
     selectedItemForCustomerRequirements,
     setSelectedItemForCustomerRequirements,
   ] = useState<string>("all");
-  const [allItemsList, setAllItemsList] = useState<any>([]);
 
   // Get unique items and customers for filters
   const uniqueItems = Array.from(
@@ -100,6 +99,7 @@ export default function ForecastsPage() {
       ...customerForecasts.filter((f) => f?.item_name).map((f) => f.item_name),
     ])
   ).sort();
+
   const uniqueCustomers = Array.from(
     new Set(
       customerForecasts
@@ -107,20 +107,6 @@ export default function ForecastsPage() {
         .map((f) => f.customer_name)
     )
   ).sort();
-
-  const salesData = historicalSales
-    .filter(
-      (sale) =>
-        sale?.date && sale?.customer?.customer_name && sale?.item?.item_name
-    )
-    .map((sale) => ({
-      date: sale.date || new Date().toISOString().substring(0, 10),
-      customer_name: sale.customer?.customer_name || "",
-      item: sale.item?.item_name || "",
-      qty: sale.qty || 0,
-      rate: sale.rate || 0,
-      unit: sale.unit || "Pieces",
-    }));
 
   // Handle cell edit for forecast data - currently disabled as per new requirements
   const handleCellEdit = async (row: any, field: string, value: number) => {
@@ -132,7 +118,7 @@ export default function ForecastsPage() {
 
       // Extract month from field name (format: forecast_2024-01)
       const month = field.replace("forecast_", "");
-      const itemName = row.name || row.item_name;
+      const itemName = row.item?.item_name;
 
       // Find the corresponding ItemForecast record
       const itemForecast = itemForecasts.find(
@@ -178,27 +164,34 @@ export default function ForecastsPage() {
     const itemData: Record<string, any> = {};
 
     // Process historical sales data (aggregated across all customers)
-    salesData.forEach((record) => {
+    historicalSales.forEach((record) => {
       const month = record.date.substring(0, 7);
-      if (!itemData[record.item]) {
-        itemData[record.item] = {
-          name: record.item,
-          unit: "kg",
-          total_forecast: 0,
-        };
-      }
-      if (!itemData[record.item][month]) {
-        itemData[record.item][month] = 0;
-      }
+      const currentMonth = new Date(`${month}-01`);
+      const currentForecastMonth = new Date(
+        `${historicalForecasts
+          ?.find((his) => his?.generation_batch_id === currentForecastVersion)
+          ?.generation_month?.substring(0, 7)}-01`
+      );
 
-      const convertedQty =
-        record.qty *
-        (allItemsList.find((itm: any) => itm.item_name === record.item)
-          ?.item_units[record?.unit] /
-          allItemsList.find((itm: any) => itm.item_name === record.item)
-            ?.item_units["kg"] || 1);
+      if (currentMonth < currentForecastMonth) {
+        if (!itemData[record.item?.item_name]) {
+          itemData[record.item?.item_name] = {
+            name: record.item?.item_name,
+            unit: "kg",
+            total_forecast: 0,
+          };
+        }
+        if (!itemData[record.item?.item_name][month]) {
+          itemData[record.item?.item_name][month] = 0;
+        }
 
-      itemData[record.item][month] += convertedQty;
+        const convertedQty =
+          record.qty *
+          (record?.item?.item_units[record?.unit] /
+            record?.item?.item_units["kg"] || 1);
+
+        itemData[record.item?.item_name][month] += convertedQty;
+      }
     });
 
     // Process item forecast data
@@ -235,33 +228,40 @@ export default function ForecastsPage() {
     // Apply item filter to sales data
     const filteredSales =
       selectedItemForCustomerRequirements !== "all"
-        ? salesData.filter(
-            (record) => record.item === selectedItemForCustomerRequirements
+        ? historicalSales.filter(
+            (record) =>
+              record.item?.item_name === selectedItemForCustomerRequirements
           )
-        : salesData;
+        : historicalSales;
 
     // Process historical sales data
     filteredSales.forEach((record) => {
       const month = record.date.substring(0, 7);
-      if (!customerData[record.customer_name]) {
-        customerData[record.customer_name] = {
-          customer: record.customer_name,
-          total_forecast: 0,
-          unit: "kg",
-        };
-      }
-      if (!customerData[record.customer_name][month]) {
-        customerData[record.customer_name][month] = 0;
-      }
 
-      const convertedQty =
-        record.qty *
-        (allItemsList.find((itm: any) => itm.item_name === record.item)
-          ?.item_units[record?.unit] /
-          allItemsList.find((itm: any) => itm.item_name === record.item)
-            ?.item_units["kg"] || 1);
+      const currentMonth = new Date(`${month}-01`);
+      const currentForecastMonth = new Date(
+        `${historicalForecasts
+          ?.find((his) => his?.generation_batch_id === currentForecastVersion)
+          ?.generation_month?.substring(0, 7)}-01`
+      );
+      if (currentMonth < currentForecastMonth) {
+        if (!customerData[record?.customer?.customer_name]) {
+          customerData[record?.customer.customer_name] = {
+            customer: record?.customer.customer_name,
+            total_forecast: 0,
+            unit: "kg",
+          };
+        }
+        if (!customerData[record?.customer.customer_name][month]) {
+          customerData[record?.customer.customer_name][month] = 0;
+        }
+        const convertedQty =
+          record.qty *
+          (record?.item?.item_units[record?.unit] /
+            record?.item?.item_units["kg"] || 1);
 
-      customerData[record.customer_name][month] += convertedQty;
+        customerData[record?.customer.customer_name][month] += convertedQty;
+      }
     });
 
     // Process customer forecast data (filtered by selected item)
@@ -393,15 +393,13 @@ export default function ForecastsPage() {
       setLoading(true);
 
       // Load all data in parallel
-      const [salesData, forecastHistory, itemsList] = await Promise.all([
+      const [salesData, forecastHistory] = await Promise.all([
         dataHistoryService.getHistoricalSales(),
         forecastService.getHistoricalForecastList(),
-        masterDataService.getItems(),
       ]);
 
       setHistoricalSales(salesData || []);
       setHistoricalForecasts(forecastHistory || []);
-      setAllItemsList(itemsList || []);
 
       const latestForecast = forecastHistory.reduce(
         (latest: any, current: any) => {
