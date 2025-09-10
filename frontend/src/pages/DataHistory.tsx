@@ -1031,9 +1031,15 @@ export default function DataHistoryPage() {
                       </Text>
                     </Table.Td>
                     <Table.Td>
-                      <Badge variant="light" size="sm">
-                        {getDisplayValue(record, "inv_no")}
-                      </Badge>
+                      {getDisplayValue(record, "inv_no") ? (
+                        <Badge variant="light" size="sm">
+                          {getDisplayValue(record, "inv_no")}
+                        </Badge>
+                      ) : (
+                        <Text size="sm" c="dimmed">
+                          N/A
+                        </Text>
+                      )}
                     </Table.Td>{" "}
                     <Table.Td
                       onDoubleClick={() =>
