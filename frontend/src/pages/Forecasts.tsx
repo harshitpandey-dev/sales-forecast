@@ -35,11 +35,7 @@ import {
   ComposedChart,
 } from "recharts";
 import { notifications } from "@mantine/notifications";
-import {
-  dataHistoryService,
-  forecastService,
-  masterDataService,
-} from "../services";
+import { dataHistoryService, forecastService } from "../services";
 import { RenderTable } from "../components/forecast/RenderTable";
 import type {
   ItemForecast,
