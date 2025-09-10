@@ -720,7 +720,7 @@ class ExcelService:
             cleaned_item = ExcelService._clean_string(item_name)
             data['item'] = cleaned_item
         
-        # 5. Quantity validation (positive integer)
+        # 5. Quantity validation (positive integer, rounded if decimal)
         try:
             if pd.isna(row['quantity']):
                 errors.append("Quantity is required")
@@ -728,10 +728,9 @@ class ExcelService:
                 quantity = Decimal(str(row['quantity']))
                 if quantity <= 0:
                     errors.append("Quantity must be greater than 0")
-                elif quantity != int(quantity):
-                    errors.append("Quantity must be a whole number (integer)")
                 else:
-                    data['quantity'] = int(quantity)  # Convert to integer
+                    # Round to nearest integer if it's a decimal
+                    data['quantity'] = int(round(float(quantity)))
         except (InvalidOperation, ValueError):
             errors.append("Invalid quantity format")
         

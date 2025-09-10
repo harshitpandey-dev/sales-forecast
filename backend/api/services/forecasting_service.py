@@ -14,16 +14,55 @@ logger = logging.getLogger(__name__)
 
 
 class ForecastingService:
-    """Core forecasting service using scikit-learn linear regression"""
+    """
+    Core forecasting service using scikit-learn linear regression
+    
+    All historical data is converted to kg for consistent forecasting
+    All forecasts are generated in kg regardless of input units
+    """
     
     def __init__(self, company):
         self.company = company
         self.min_months_for_regression = 3
         self.max_months_for_regression = 12
+    
+    def _convert_to_kg(self, quantity, unit, item_units):
+        """
+        Convert quantity from any unit to kg using item's unit conversion ratios
+        
+        Args:
+            quantity (float): Original quantity
+            unit (str): Original unit (pcs, bag, kg)
+            item_units (dict): Item's unit conversion ratios (e.g., {'pcs': 0.5, 'bag': 25, 'kg': 1})
+            
+        Returns:
+            float: Quantity converted to kg
+        """
+        # Default unit conversion ratios if not specified (all equal 1 kg)
+        default_units = {'pcs': 1, 'bag': 1, 'kg': 1}
+        units = item_units if item_units else default_units
+        
+        # Normalize unit to lowercase
+        unit = unit.lower().strip()
+        
+        # Get conversion ratio for the unit (how many kg per unit)
+        conversion_ratio = units.get(unit, 1)  # Default to 1 if unit not found
+        
+        # Convert to kg: quantity * (kg per unit)
+        qty_in_kg = float(quantity * conversion_ratio)
+        
+        # Log conversion for debugging (only for significant conversions)
+        if conversion_ratio != 1:
+            logger.debug(f"Unit conversion: {quantity} {unit} = {qty_in_kg} kg (ratio: {conversion_ratio})")
+        
+        return qty_in_kg
         
     def generate_forecasts(self, months_to_forecast=3, run_month=None):
         """
-        Generate both item and customer forecasts
+        Generate both item and customer forecasts in kg
+        
+        All historical data is converted to kg based on item unit conversion ratios
+        All forecasts are generated in kg for consistency
         
         Args:
             months_to_forecast (int): Number of months to forecast ahead
@@ -107,26 +146,35 @@ class ForecastingService:
     def _get_monthly_aggregated_data(self):
         """
         Aggregate historical sales data by month for each item/customer combination
+        Convert all quantities to kg for consistent forecasting
         
         Returns:
-            pandas.DataFrame: Monthly aggregated data
+            pandas.DataFrame: Monthly aggregated data with quantities in kg
         """
-        # Get all historical sales for the company
+        # Get all historical sales for the company with item data
         historical_sales = HistoricalSales.objects.filter(company=self.company).select_related('item', 'customer')
         
         if not historical_sales.exists():
             return pd.DataFrame()
         
-        # Convert to DataFrame
+        # Convert to DataFrame with unit conversion to kg
         data = []
         for sale in historical_sales:
+            # Get item unit conversion ratios
+            item_units = sale.item.item_units or {}
+            
+            # Convert quantity to kg based on the unit used in the sale
+            qty_in_kg = self._convert_to_kg(float(sale.qty), sale.unit, item_units)
+            
             data.append({
                 'item_id': sale.item.id,
                 'item_name': sale.item.item_name,
                 'customer_id': sale.customer.id,
                 'customer_name': sale.customer.customer_name,
                 'date': sale.date,
-                'qty': float(sale.qty),
+                'original_qty': float(sale.qty),
+                'original_unit': sale.unit,
+                'qty_kg': qty_in_kg,  # All quantities converted to kg
                 'rate': float(sale.rate),
                 'total_value': float(sale.total_value)
             })
@@ -143,8 +191,8 @@ class ForecastingService:
         # Add 'date' column back to monthly_agg for reference
         df['date'] = df['date'].dt.date
         monthly_agg = df.groupby(['item_id', 'item_name', 'customer_id', 'customer_name', 'month_year']).agg({
-            'qty': 'sum',
-            'date': 'max'    # Latest date in the month for reference
+            'qty_kg': 'sum',  # Sum quantities in kg
+            'date': 'max'     # Latest date in the month for reference
         }).reset_index()
         
         return monthly_agg
@@ -166,9 +214,9 @@ class ForecastingService:
         regression_forecasts = 0
         cold_start_forecasts = 0
         
-        # Group by item and aggregate across all customers
+        # Group by item and aggregate across all customers (quantities already in kg)
         item_aggregated = monthly_data.groupby(['item_id', 'item_name', 'month_year']).agg({
-            'qty': 'sum',
+            'qty_kg': 'sum',
             'date': 'max'    # Latest date in the month for reference
         }).reset_index()
         
@@ -264,7 +312,7 @@ class ForecastingService:
     def _generate_regression_forecast(self, data, item_id, customer_id, months_to_forecast,
                                     history_months_used, generation_batch_id, generation_month):
         """
-        Generate forecast using linear regression
+        Generate forecast using linear regression (quantities in kg)
         
         Args:
             data (DataFrame): Historical monthly data for item/customer combination
@@ -289,9 +337,9 @@ class ForecastingService:
         # Create time features (months since first data point)
         data_sorted['time_index'] = range(len(data_sorted))
         
-        # Prepare X (time) and y (quantity)
+        # Prepare X (time) and y (quantity in kg)
         X = data_sorted['time_index'].values.reshape(-1, 1)
-        y_qty = data_sorted['qty'].values
+        y_qty = data_sorted['qty_kg'].values
         
         # Train regression model for quantity
         qty_model = LinearRegression()
@@ -316,7 +364,7 @@ class ForecastingService:
                 'item_id': item_id,
                 'customer_id': customer_id,
                 'forecast_month': future_month.to_timestamp().date(),
-                'predicted_quantity': int(predicted_qty),  # Ensure integer
+                'predicted_quantity': int(predicted_qty),  # Forecast quantity in kg
                 'history_months_used': history_months_used,
                 'generation_batch_id': generation_batch_id,
                 'generation_month': generation_month,
@@ -328,7 +376,7 @@ class ForecastingService:
     def _generate_cold_start_forecast(self, data, item_id, customer_id, months_to_forecast,
                                     history_months_used, generation_batch_id, generation_month):
         """
-        Generate forecast using average method for cold start scenarios
+        Generate forecast using average method for cold start scenarios (quantities in kg)
         
         Args:
             data (DataFrame): Historical monthly data for item/customer combination
@@ -342,8 +390,8 @@ class ForecastingService:
         Returns:
             list: List of forecast dictionaries
         """
-        # Calculate average quantity and round to integer
-        avg_qty = int(round(data['qty'].mean()))
+        # Calculate average quantity in kg and round to integer
+        avg_qty = int(round(data['qty_kg'].mean()))
         
         # Generate forecasts
         forecasts = []
@@ -356,7 +404,7 @@ class ForecastingService:
                 'item_id': item_id,
                 'customer_id': customer_id,
                 'forecast_month': future_month.to_timestamp().date(),
-                'predicted_quantity': avg_qty,  # Already integer
+                'predicted_quantity': avg_qty,  # Forecast quantity in kg
                 'history_months_used': history_months_used,
                 'generation_batch_id': generation_batch_id,
                 'generation_month': generation_month,
@@ -367,7 +415,7 @@ class ForecastingService:
     
     def _generate_item_regression_forecast(self, data, item_id, months_to_forecast,
                                          history_months_used, generation_batch_id, generation_month):
-        """Generate item forecast using linear regression"""
+        """Generate item forecast using linear regression (quantities in kg)"""
         # Prepare data for regression
         data_sorted = data.sort_values('month_year')
         
@@ -379,9 +427,9 @@ class ForecastingService:
         # Create time features (months since first data point)
         data_sorted['time_index'] = range(len(data_sorted))
         
-        # Prepare X (time) and y (quantity)
+        # Prepare X (time) and y (quantity in kg)
         X = data_sorted['time_index'].values.reshape(-1, 1)
-        y_qty = data_sorted['qty'].values
+        y_qty = data_sorted['qty_kg'].values
         
         # Train regression model for quantity
         qty_model = LinearRegression()
@@ -405,7 +453,7 @@ class ForecastingService:
             forecasts.append({
                 'item_id': item_id,
                 'forecast_month': future_month.to_timestamp().date(),
-                'predicted_quantity': int(predicted_qty),
+                'predicted_quantity': int(predicted_qty),  # Forecast quantity in kg
                 'history_months_used': history_months_used,
                 'generation_batch_id': generation_batch_id,
                 'generation_month': generation_month,
@@ -416,9 +464,9 @@ class ForecastingService:
     
     def _generate_item_cold_start_forecast(self, data, item_id, months_to_forecast,
                                          history_months_used, generation_batch_id, generation_month):
-        """Generate item forecast using average method for cold start scenarios"""
-        # Calculate average quantity and round to integer
-        avg_qty = int(round(data['qty'].mean()))
+        """Generate item forecast using average method for cold start scenarios (quantities in kg)"""
+        # Calculate average quantity in kg and round to integer
+        avg_qty = int(round(data['qty_kg'].mean()))
         
         # Generate forecasts
         forecasts = []
@@ -430,7 +478,7 @@ class ForecastingService:
             forecasts.append({
                 'item_id': item_id,
                 'forecast_month': future_month.to_timestamp().date(),
-                'predicted_quantity': avg_qty,
+                'predicted_quantity': avg_qty,  # Forecast quantity in kg
                 'history_months_used': history_months_used,
                 'generation_batch_id': generation_batch_id,
                 'generation_month': generation_month,
