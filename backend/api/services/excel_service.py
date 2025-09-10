@@ -677,15 +677,20 @@ class ExcelService:
             errors.append("Invalid date format")
         
         # 2. Invoice number (optional, can be empty)
-        invoice_number = str(row.get('invoice_number', '')).strip()
-        data['invoice_number'] = invoice_number if invoice_number else ''
+        invoice_value = row.get('invoice_number', '')
+        if pd.isna(invoice_value) or str(invoice_value).strip().lower() in ['nan', '']:
+            data['invoice_number'] = ''
+        else:
+            invoice_number = str(invoice_value).strip()
+            data['invoice_number'] = invoice_number
         
         # 3. Customer validation (optional, can be empty or "N/A")
-        customer_name = str(row.get('customer', '')).strip()
-        if not customer_name:
-            # Set to "N/A" if empty - will be used for item forecasts but not customer-specific forecasts
-            data['customer'] = 'N/A'
+        customer_value = row.get('customer', '')
+        if pd.isna(customer_value) or str(customer_value).strip().lower() in ['nan', '']:
+            # Set to empty string if NaN or empty - will be handled as None in database
+            data['customer'] = ''
         else:
+            customer_name = str(customer_value).strip()
             # Clean customer name (basic normalization only)
             cleaned_customer = ExcelService._clean_string(customer_name)
             data['customer'] = cleaned_customer
@@ -727,11 +732,11 @@ class ExcelService:
         else:
             data['unit'] = unit
         
-        # 7. Rate validation (optional, defaults to 0)
+        # 7. Rate validation (optional, can be null/empty)
         try:
             if pd.isna(row['rate']) or str(row['rate']).strip() == '':
-                # Default rate to 0 if empty
-                data['rate'] = Decimal('0')
+                # Allow null/empty rate - set to None for database
+                data['rate'] = None
             else:
                 rate = Decimal(str(row['rate']))
                 if rate < 0:
@@ -742,12 +747,15 @@ class ExcelService:
             errors.append("Invalid rate format")
         
         # 8. Total value validation - auto-calculate if missing or invalid
-        if 'quantity' in data and 'rate' in data:
+        if 'quantity' in data and 'rate' in data and data['rate'] is not None:
             calculated_total = data['quantity'] * data['rate']
             
             # Always use calculated total regardless of provided value
             # This makes it more user-friendly and less prone to formula issues
             data['total_value'] = calculated_total
+        elif 'quantity' in data and data.get('rate') is None:
+            # If rate is None/empty, set total_value to None as well
+            data['total_value'] = None
             
             # Optional: Still validate provided total but don't reject the row
             try:
@@ -761,7 +769,7 @@ class ExcelService:
                 # Invalid total value format, but we'll use calculated so no error
                 pass
         else:
-            # If we can't calculate (missing quantity or rate), try to use provided value
+            # If we can't calculate (missing quantity or rate is None), try to use provided value
             try:
                 if not pd.isna(row['total_value']) and str(row['total_value']).strip() != '':
                     total_value = Decimal(str(row['total_value']))
@@ -770,10 +778,12 @@ class ExcelService:
                     else:
                         data['total_value'] = total_value
                 else:
-                    # Set total to 0 if everything is missing
-                    data['total_value'] = Decimal('0')
+                    # Set total to None if rate is None or everything is missing
+                    # This allows the database to store NULL values
+                    data['total_value'] = None
             except (InvalidOperation, ValueError):
-                data['total_value'] = Decimal('0')
+                # If provided total is invalid, set to None
+                data['total_value'] = None
         
         return {
             'valid': len(errors) == 0,
@@ -807,66 +817,130 @@ class ExcelService:
         created_count = 0
         updated_count = 0
         
-        with transaction.atomic():
-            for row_data in valid_rows:
-                # Get or create customer (skip if customer is "N/A")
-                if row_data['customer'] == 'N/A':
-                    # Create a default N/A customer for item-only forecasts
-                    customer, _ = Customer.objects.get_or_create(
-                        company=company,
-                        customer_name='N/A',
-                        defaults={'customer_name': 'N/A'}
-                    )
-                else:
-                    customer, _ = Customer.objects.get_or_create(
-                        company=company,
-                        customer_name__iexact=row_data['customer'],
-                        defaults={'customer_name': row_data['customer']}
-                    )
-                
-                # Get or create item using the existing 'unit' field from database
-                item, item_created = Item.objects.get_or_create(
-                    company=company,
-                    item_name__iexact=row_data['item'],
-                    defaults={
-                        'item_name': row_data['item'],
-                        'item_units': {'bag': 1, 'pcs': 1, 'kg': 1}  # Default units for new items
-                    }
-                )
-                
-                # Handle duplicates based on (customer, item, invoice_number)
-                existing_record = None
-                if row_data['invoice_number']:
-                    existing_record = HistoricalSales.objects.filter(
-                        company=company,
-                        customer=customer,
-                        item=item,
-                        inv_no=row_data['invoice_number']
-                    ).first()
-                
-                if existing_record:
-                    # Update existing record (overwrite if new data is complete)
-                    existing_record.date = row_data['date']
-                    existing_record.qty = row_data['quantity']
-                    existing_record.unit = row_data['unit']
-                    existing_record.rate = row_data['rate']
-                    existing_record.total_value = row_data['total_value']
-                    existing_record.save()
-                    updated_count += 1
-                else:
-                    # Create new record
-                    HistoricalSales.objects.create(
-                        company=company,
-                        customer=customer,
-                        item=item,
-                        date=row_data['date'],
-                        inv_no=row_data['invoice_number'],
-                        qty=row_data['quantity'],
-                        unit=row_data['unit'],
-                        rate=row_data['rate'],
-                        total_value=row_data['total_value']
-                    )
-                    created_count += 1
+        logger.info(f"Starting to create historical sales records for {len(valid_rows)} rows")
+        
+        try:
+            with transaction.atomic():
+                for row_index, row_data in enumerate(valid_rows):
+                    try:
+                        logger.info(f"Processing row {row_index + 1}: {row_data}")
+                        
+                        # Get or create customer - handle empty customers and NaN values
+                        customer = None
+                        customer_name = row_data.get('customer', '')
+                        if customer_name and str(customer_name).strip() and str(customer_name).strip().lower() != 'nan':
+                            customer, customer_created = Customer.objects.get_or_create(
+                                company=company,
+                                customer_name__iexact=str(customer_name).strip(),
+                                defaults={'customer_name': str(customer_name).strip()}
+                            )
+                            logger.info(f"Customer: {customer} (created: {customer_created})")
+                        else:
+                            logger.info("Customer: None (empty, NaN or missing customer)")
+                        # For empty or NaN customer, leave as None (allowed by model)
+                        # This allows for item-only sales data without specific customer attribution
+                        
+                        # Get or create item - fix the item_units field issue
+                        item, item_created = Item.objects.get_or_create(
+                            company=company,
+                            item_name__iexact=row_data['item'],
+                            defaults={
+                                'item_name': row_data['item'],
+                                'item_units': {'bag': 1, 'pcs': 1, 'kg': 1}  
+                            }
+                        )
+                        logger.info(f"Item: {item} (created: {item_created})")
+                        
+                        # Prepare values for database insertion (handle None/empty values and NaN)
+                        invoice_value = row_data.get('invoice_number', '')
+                        if invoice_value and str(invoice_value).strip().lower() != 'nan':
+                            invoice_number = str(invoice_value).strip()
+                        else:
+                            invoice_number = None
+                        rate = row_data['rate'] if row_data['rate'] is not None else None
+                        total_value = row_data['total_value'] if row_data['total_value'] is not None else None
+                        
+                        logger.info(f"Prepared values - invoice_number: {invoice_number}, rate: {rate}, total_value: {total_value}")
+                        
+                        # Handle duplicates - more comprehensive logic
+                        existing_record = None
+                        if invoice_number:
+                            logger.info(f"Checking for duplicates by invoice number: {invoice_number}")
+                            # If there's an invoice number, check for duplicates by invoice + customer + item
+                            existing_record = HistoricalSales.objects.filter(
+                                company=company,
+                                customer=customer,
+                                item=item,
+                                inv_no=invoice_number
+                            ).first()
+                        else:
+                            logger.info("Checking for duplicates by date (no invoice number)")
+                            # For records without invoice numbers, check for duplicates by date + customer + item
+                            # This prevents duplicate entries for the same item on the same date
+                            existing_record = HistoricalSales.objects.filter(
+                                company=company,
+                                customer=customer,
+                                item=item,
+                                date=row_data['date'],
+                                inv_no__isnull=True  # Only match records that also have no invoice
+                            ).first()
+                        
+                        if existing_record:
+                            logger.info(f"Found existing record: {existing_record.id}. Updating...")
+                            # Update existing record (overwrite with new data)
+                            existing_record.date = row_data['date']
+                            existing_record.qty = row_data['quantity']
+                            existing_record.unit = row_data['unit']
+                            existing_record.rate = rate
+                            existing_record.total_value = total_value
+                            existing_record.save()
+                            updated_count += 1
+                            logger.info(f"Updated existing record: {existing_record.id}")
+                        else:
+                            logger.info("No existing record found. Creating new record...")
+                            
+                            # Prepare creation data
+                            create_data = {
+                                'company': company,
+                                'customer': customer,  # Can be None
+                                'item': item,
+                                'date': row_data['date'],
+                                'inv_no': invoice_number,  # Can be None
+                                'qty': row_data['quantity'],
+                                'unit': row_data['unit'],
+                                'rate': rate,  # Can be None
+                                'total_value': total_value  # Can be None
+                            }
+                            
+                            logger.info(f"Creating new record with data: {create_data}")
+                            
+                            # Create new record - this will work for all cases now
+                            new_record = HistoricalSales.objects.create(**create_data)
+                            created_count += 1
+                            logger.info(f"Successfully created new record with ID: {new_record.id}")
+                            
+                    except Exception as e:
+                        logger.error(f"Error processing row {row_index + 1}: {e}")
+                        logger.error(f"Row data: {row_data}")
+                        logger.error(f"Exception type: {type(e).__name__}")
+                        import traceback
+                        logger.error(f"Traceback: {traceback.format_exc()}")
+                        # Don't continue with this row, but don't break the entire transaction
+                        raise  # Re-raise to trigger transaction rollback for this batch
+                        
+        except Exception as e:
+            logger.error(f"Transaction failed: {e}")
+            logger.error(f"Exception type: {type(e).__name__}")
+            import traceback
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            # The transaction will be rolled back automatically
+            return 0, 0
+        
+        logger.info(f"Finished processing. Created: {created_count}, Updated: {updated_count}")
+        
+        # Update audit log with counts
+        audit_log.records_created = created_count
+        audit_log.save()
         
         return created_count, updated_count
     
@@ -1207,7 +1281,8 @@ class ExcelService:
         invoice_groups = {}
         for i, row_data in enumerate(valid_rows):
             invoice_no = row_data.get('invoice_number', '').strip()
-            if invoice_no:  # Only validate non-empty invoice numbers
+            # Only validate non-empty invoice numbers and exclude 'nan' values
+            if invoice_no and invoice_no.lower() != 'nan':
                 if invoice_no not in invoice_groups:
                     invoice_groups[invoice_no] = []
                 invoice_groups[invoice_no].append((i, row_data))
