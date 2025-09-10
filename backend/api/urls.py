@@ -29,9 +29,7 @@ urlpatterns = [
     
     # Forecasting endpoints
     path('forecast/generate/', views.GenerateForecastView.as_view(), name='generate-forecast'),
-    path('forecast/items/', views.ItemForecastView.as_view(), name='item-forecasts'),
-    path('forecast/items/<int:pk>/', views.ItemForecastUpdateView.as_view(), name='item-forecast-detail'),
-    path('forecast/customers/', views.CustomerForecastView.as_view(), name='customer-forecasts'),
+    path('forecast/items/<int:pk>/', views.ItemForecastUpdateView.as_view(), name='item-forecast-detail'), 
     path('forecast/history/', views.HistoricalForecastListView.as_view(), name='historical-forecast-list'),
     path('forecast/generation/<str:generation_id>/', views.ForecastByGenerationView.as_view(), name='forecast-by-generation'),
     

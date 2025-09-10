@@ -78,7 +78,6 @@ export interface ItemForecastAnalytics {
   item_name: string;
   total_predicted_quantity: number;
   forecast_count: number;
-  customers: string[];
 }
 
 export interface CustomerForecastAnalytics {
@@ -88,59 +87,13 @@ export interface CustomerForecastAnalytics {
   items: string[];
 }
 
-export interface HistoricalVsForecastData {
-  item_name: string;
-  customer_name: string;
-  historical_data: Array<{
-    month: string;
-    quantity: number;
-    value: number;
-  }>;
-  forecast_data: Array<{
-    month: string;
-    quantity: number;
-    value: number;
-    is_edited: boolean;
-  }>;
+export interface TrendData {
+  month: string;
+  historical_quantity: number;
+  forecast_quantity: number;
 }
 
 class ForecastService {
-  /**
-   * Helper method to fetch all paginated data
-   */
-  private async fetchAllPages<T>(
-    baseUrl: string,
-    params?: URLSearchParams
-  ): Promise<T[]> {
-    const allResults: T[] = [];
-    let nextUrl: string | null = baseUrl;
-
-    // Add params to the base URL if provided
-    if (params && params.toString()) {
-      nextUrl = `${baseUrl}?${params.toString()}`;
-    }
-
-    while (nextUrl) {
-      try {
-        const response: any = await apiUtils.get<PaginatedResponse<T>>(nextUrl);
-        const data: any = response.data || response;
-
-        if (data.results && Array.isArray(data.results)) {
-          allResults.push(...data.results);
-          nextUrl = data.next;
-        } else {
-          // If response is not paginated, return it directly
-          return Array.isArray(data) ? data : [data];
-        }
-      } catch (error) {
-        console.error(`Error fetching page from ${nextUrl}:`, error);
-        throw error;
-      }
-    }
-
-    return allResults;
-  }
-
   /**
    * Generate new forecasts
    */
@@ -167,60 +120,6 @@ class ForecastService {
         error.response?.data?.error ||
         error.message ||
         "Failed to generate forecasts.";
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Get item forecast results
-   */
-  async getItemForecastResults(
-    filters?: ForecastFilters
-  ): Promise<ItemForecast[]> {
-    try {
-      return await this.fetchAllPages<ItemForecast>(
-        "/forecast/items/",
-        filters
-          ? new URLSearchParams(
-              Object.entries(filters)
-                .filter(([, value]) => value !== undefined && value !== null)
-                .map(([key, value]) => [key, String(value)])
-            )
-          : undefined
-      );
-    } catch (error: any) {
-      console.error("Get item forecast results error:", error);
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to fetch item forecast results.";
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Get customer forecast results
-   */
-  async getCustomerForecastResults(
-    filters?: ForecastFilters
-  ): Promise<CustomerForecast[]> {
-    try {
-      return await this.fetchAllPages<CustomerForecast>(
-        "/forecast/customers/",
-        filters
-          ? new URLSearchParams(
-              Object.entries(filters)
-                .filter(([, value]) => value !== undefined && value !== null)
-                .map(([key, value]) => [key, String(value)])
-            )
-          : undefined
-      );
-    } catch (error: any) {
-      console.error("Get customer forecast results error:", error);
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to fetch customer forecast results.";
       throw new Error(errorMessage);
     }
   }
@@ -319,11 +218,13 @@ class ForecastService {
   /**
    * Process forecast results for analytics
    */
-  processItemAnalytics(forecasts: CustomerForecast[]): ItemForecastAnalytics[] {
+  processItemAnalytics(forecasts: ItemForecast[]): ItemForecastAnalytics[] {
     try {
       if (!Array.isArray(forecasts) || forecasts.length === 0) {
         return [];
       }
+
+      console.log({ forecasts });
 
       const itemMap = new Map<string, ItemForecastAnalytics>();
 
@@ -342,15 +243,11 @@ class ForecastService {
         if (existing) {
           existing.total_predicted_quantity += forecast.final_quantity;
           existing.forecast_count += 1;
-          if (!existing.customers.includes(forecast.customer_name)) {
-            existing.customers.push(forecast.customer_name);
-          }
         } else {
           itemMap.set(forecast.item_name, {
             item_name: forecast.item_name,
             total_predicted_quantity: forecast.final_quantity,
             forecast_count: 1,
-            customers: [forecast.customer_name],
           });
         }
       });
@@ -415,134 +312,156 @@ class ForecastService {
   }
 
   /**
-   * Combine historical and forecast data for trend analysis
+   * Process trend data for item-level analysis
    */
-  processHistoricalVsForecastData(
+  processItemTrendData(
     historicalSales: HistoricalSalesRecord[],
-    forecasts: CustomerForecast[],
-    filterItem?: string,
-    filterCustomer?: string
-  ): HistoricalVsForecastData[] {
+    itemForecasts: ItemForecast[],
+    filterItem?: string
+  ): Array<{
+    month: string;
+    historical_quantity: number;
+    forecast_quantity: number;
+  }> {
     try {
-      if (!Array.isArray(historicalSales) && !Array.isArray(forecasts)) {
-        return [];
-      }
+      const monthlyData = new Map<
+        string,
+        {
+          month: string;
+          historical_quantity: number;
+          forecast_quantity: number;
+        }
+      >();
 
-      const combinedMap = new Map<string, HistoricalVsForecastData>();
-
-      // Process historical data
+      // Process historical sales - aggregate by item and month
       if (Array.isArray(historicalSales)) {
         historicalSales.forEach((sale) => {
-          // Validate sale data
-          if (
-            !sale ||
-            !sale.item?.item_name ||
-            !sale.customer?.customer_name ||
-            !sale.date
-          ) {
-            console.warn("Invalid historical sales data skipped:", sale);
-            return;
-          }
-
-          const key = `${sale.item.item_name}|${sale.customer.customer_name}`;
-
+          if (!sale?.item?.item_name || !sale?.date) return;
           if (filterItem && sale.item.item_name !== filterItem) return;
+
+          const month = sale.date.substring(0, 7);
+          const existing = monthlyData.get(month);
+
+          if (existing) {
+            existing.historical_quantity += sale.qty || 0;
+          } else {
+            monthlyData.set(month, {
+              month,
+              historical_quantity: sale.qty || 0,
+              forecast_quantity: 0,
+            });
+          }
+        });
+      }
+
+      console.log({ itemForecasts });
+
+      // Process item forecasts
+      if (Array.isArray(itemForecasts)) {
+        itemForecasts.forEach((forecast) => {
+          if (!forecast?.item_name || !forecast?.forecast_month) return;
+          if (filterItem && forecast.item_name !== filterItem) return;
+
+          const month = forecast.forecast_month.substring(0, 7);
+          const existing = monthlyData.get(month);
+
+          if (existing) {
+            console.log(1, { month });
+            existing.forecast_quantity += forecast.final_quantity || 0;
+          } else {
+            console.log(2, { month });
+            monthlyData.set(month, {
+              month,
+              historical_quantity: 0,
+              forecast_quantity: forecast.final_quantity || 0,
+            });
+          }
+        });
+      }
+
+      console.log({ monthlyData });
+
+      return Array.from(monthlyData.values()).sort((a, b) =>
+        a.month.localeCompare(b.month)
+      );
+    } catch (error) {
+      console.error("Error processing item trend data:", error);
+      return [];
+    }
+  }
+
+  /**
+   * Process trend data for customer-level analysis
+   */
+  processCustomerTrendData(
+    historicalSales: HistoricalSalesRecord[],
+    customerForecasts: CustomerForecast[],
+    filterCustomer?: string
+  ): Array<{
+    month: string;
+    historical_quantity: number;
+    forecast_quantity: number;
+  }> {
+    try {
+      const monthlyData = new Map<
+        string,
+        {
+          month: string;
+          historical_quantity: number;
+          forecast_quantity: number;
+        }
+      >();
+
+      // Process historical sales - aggregate by customer and month
+      if (Array.isArray(historicalSales)) {
+        historicalSales.forEach((sale) => {
+          if (!sale?.customer?.customer_name || !sale?.date) return;
           if (filterCustomer && sale.customer.customer_name !== filterCustomer)
             return;
 
-          const existing = combinedMap.get(key);
-          const month = sale.date.substring(0, 7); // YYYY-MM
+          const month = sale.date.substring(0, 7);
+          const existing = monthlyData.get(month);
 
           if (existing) {
-            const existingMonth = existing.historical_data.find(
-              (h) => h.month === month
-            );
-            if (existingMonth) {
-              existingMonth.quantity += sale.qty || 0;
-              existingMonth.value += sale.total_value || 0;
-            } else {
-              existing.historical_data.push({
-                month,
-                quantity: sale.qty || 0,
-                value: sale.total_value || 0,
-              });
-            }
+            existing.historical_quantity += sale.qty || 0;
           } else {
-            combinedMap.set(key, {
-              item_name: sale.item.item_name,
-              customer_name: sale.customer.customer_name,
-              historical_data: [
-                {
-                  month,
-                  quantity: sale.qty || 0,
-                  value: sale.total_value || 0,
-                },
-              ],
-              forecast_data: [],
+            monthlyData.set(month, {
+              month,
+              historical_quantity: sale.qty || 0,
+              forecast_quantity: 0,
             });
           }
         });
       }
 
-      // Process forecast data
-      if (Array.isArray(forecasts)) {
-        forecasts.forEach((forecast) => {
-          // Validate forecast data
-          if (
-            !forecast ||
-            !forecast.item_name ||
-            !forecast.customer_name ||
-            !forecast.forecast_month
-          ) {
-            console.warn("Invalid forecast data skipped:", forecast);
-            return;
-          }
-
-          const key = `${forecast.item_name}|${forecast.customer_name}`;
-
-          if (filterItem && forecast.item_name !== filterItem) return;
+      // Process customer forecasts - skip N/A customers
+      if (Array.isArray(customerForecasts)) {
+        customerForecasts.forEach((forecast) => {
+          if (!forecast?.customer_name || !forecast?.forecast_month) return;
+          if (forecast.customer_name === "N/A") return;
           if (filterCustomer && forecast.customer_name !== filterCustomer)
             return;
 
-          const existing = combinedMap.get(key);
-          const month = forecast.forecast_month.substring(0, 7); // YYYY-MM
+          const month = forecast.forecast_month.substring(0, 7);
+          const existing = monthlyData.get(month);
 
           if (existing) {
-            existing.forecast_data.push({
-              month,
-              quantity: forecast.final_quantity || 0,
-              value: 0, // Value calculation removed - can be computed real-time if needed
-              is_edited: forecast.is_edited_by_user || false,
-            });
+            existing.forecast_quantity += forecast.final_quantity || 0;
           } else {
-            combinedMap.set(key, {
-              item_name: forecast.item_name,
-              customer_name: forecast.customer_name,
-              historical_data: [],
-              forecast_data: [
-                {
-                  month,
-                  quantity: forecast.final_quantity || 0,
-                  value: 0, // Value calculation removed - can be computed real-time if needed
-                  is_edited: forecast.is_edited_by_user || false,
-                },
-              ],
+            monthlyData.set(month, {
+              month,
+              historical_quantity: 0,
+              forecast_quantity: forecast.final_quantity || 0,
             });
           }
         });
       }
 
-      return Array.from(combinedMap.values()).map((data) => ({
-        ...data,
-        historical_data: data.historical_data.sort((a, b) =>
-          a.month.localeCompare(b.month)
-        ),
-        forecast_data: data.forecast_data.sort((a, b) =>
-          a.month.localeCompare(b.month)
-        ),
-      }));
+      return Array.from(monthlyData.values()).sort((a, b) =>
+        a.month.localeCompare(b.month)
+      );
     } catch (error) {
-      console.error("Error processing historical vs forecast data:", error);
+      console.error("Error processing customer trend data:", error);
       return [];
     }
   }

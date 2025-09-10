@@ -198,54 +198,6 @@ class GenerateForecastView(APIView):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-class ItemForecastView(generics.ListAPIView):
-    """Get item forecasts for the user's company"""
-    serializer_class = ItemForecastSerializer
-    permission_classes = [permissions.IsAuthenticated]
-
-    def get_queryset(self):
-        queryset = ItemForecast.objects.filter(
-            company=self.request.user.company
-        ).select_related('item', 'edited_by').order_by('forecast_month', 'item__item_name')
-        
-        # Apply filters
-        item_name = self.request.query_params.get('item', None)
-        month = self.request.query_params.get('month', None)
-        generation_month = self.request.query_params.get('generation_month', None)
-        batch_id = self.request.query_params.get('batch_id', None)
-        is_edited = self.request.query_params.get('is_edited', None)
-        
-        if item_name:
-            queryset = queryset.filter(item__item_name__icontains=item_name)
-        
-        if month:
-            try:
-                month_date = datetime.strptime(month, '%Y-%m').date()
-                queryset = queryset.filter(forecast_month__year=month_date.year, forecast_month__month=month_date.month)
-            except ValueError:
-                pass  # Ignore invalid date format
-                
-        if generation_month:
-            try:
-                gen_month_date = datetime.strptime(generation_month, '%Y-%m').date()
-                queryset = queryset.filter(generation_month__year=gen_month_date.year, generation_month__month=gen_month_date.month)
-            except ValueError:
-                pass  # Ignore invalid date format
-                
-        if batch_id:
-            try:
-                batch_uuid = uuid.UUID(batch_id)
-                queryset = queryset.filter(generation_batch_id=batch_uuid)
-            except ValueError:
-                pass  # Ignore invalid UUID format
-                
-        if is_edited is not None:
-            is_edited_bool = is_edited.lower() in ('true', '1', 'yes')
-            queryset = queryset.filter(is_edited_by_user=is_edited_bool)
-        
-        return queryset
-
-
 class ItemForecastUpdateView(generics.RetrieveUpdateAPIView):
     """Update specific item forecast result"""
     serializer_class = ItemForecastSerializer
@@ -296,63 +248,6 @@ class ItemForecastUpdateView(generics.RetrieveUpdateAPIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-
-class CustomerForecastView(generics.ListAPIView):
-    """Get customer forecasts for the user's company"""
-    serializer_class = CustomerForecastSerializer
-    permission_classes = [permissions.IsAuthenticated]
-
-    def get_queryset(self):
-        queryset = CustomerForecast.objects.filter(
-            company=self.request.user.company
-        ).select_related('item', 'customer', 'edited_by').order_by('forecast_month', 'item__item_name')
-        
-        # Apply filters
-        item_name = self.request.query_params.get('item', None)
-        customer_name = self.request.query_params.get('customer', None)
-        month = self.request.query_params.get('month', None)
-        generation_month = self.request.query_params.get('generation_month', None)
-        batch_id = self.request.query_params.get('batch_id', None)
-        is_edited = self.request.query_params.get('is_edited', None)
-        
-        if item_name:
-            queryset = queryset.filter(item__item_name__icontains=item_name)
-        
-        if customer_name:
-            if customer_name.lower() == 'n/a':
-                # Filter for records with null customers
-                queryset = queryset.filter(customer__isnull=True)
-            else:
-                # Filter for records with specific customer name
-                queryset = queryset.filter(customer__customer_name__icontains=customer_name)
-        
-        if month:
-            try:
-                month_date = datetime.strptime(month, '%Y-%m').date()
-                queryset = queryset.filter(forecast_month__year=month_date.year, forecast_month__month=month_date.month)
-            except ValueError:
-                pass  # Ignore invalid date format
-                
-        if generation_month:
-            try:
-                gen_month_date = datetime.strptime(generation_month, '%Y-%m').date()
-                queryset = queryset.filter(generation_month__year=gen_month_date.year, generation_month__month=gen_month_date.month)
-            except ValueError:
-                pass  # Ignore invalid date format
-                
-        if batch_id:
-            try:
-                batch_uuid = uuid.UUID(batch_id)
-                queryset = queryset.filter(generation_batch_id=batch_uuid)
-            except ValueError:
-                pass  # Ignore invalid UUID format
-                
-        if is_edited is not None:
-            is_edited_bool = is_edited.lower() in ('true', '1', 'yes')
-            queryset = queryset.filter(is_edited_by_user=is_edited_bool)
-        
-        return queryset
-
 class HistoricalForecastListView(APIView):
     """Get list of historical forecast generations"""
     permission_classes = [permissions.IsAuthenticated]
@@ -372,7 +267,6 @@ class HistoricalForecastListView(APIView):
                 'success': False,
                 'message': str(e)
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
 
 class ForecastByGenerationView(APIView):
     """Get forecasts by generation batch ID"""

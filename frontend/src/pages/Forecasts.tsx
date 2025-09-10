@@ -33,10 +33,13 @@ import {
   Pie,
   Cell,
   ComposedChart,
-  Line,
 } from "recharts";
 import { notifications } from "@mantine/notifications";
-import { dataHistoryService, forecastService } from "../services";
+import {
+  dataHistoryService,
+  forecastService,
+  masterDataService,
+} from "../services";
 import { RenderTable } from "../components/forecast/RenderTable";
 import type {
   ItemForecast,
@@ -88,6 +91,7 @@ export default function ForecastsPage() {
     selectedItemForCustomerRequirements,
     setSelectedItemForCustomerRequirements,
   ] = useState<string>("all");
+  const [allItemsList, setAllItemsList] = useState<any>([]);
 
   // Get unique items and customers for filters
   const uniqueItems = Array.from(
@@ -104,7 +108,6 @@ export default function ForecastsPage() {
     )
   ).sort();
 
-  // Transform data for the table component (to match legacy format)
   const salesData = historicalSales
     .filter(
       (sale) =>
@@ -153,7 +156,7 @@ export default function ForecastsPage() {
       });
 
       // Refresh the data to show the update
-      await refreshForecasts();
+      await refreshForecasts(currentForecastVersion);
 
       notifications.show({
         title: "Forecast Updated",
@@ -187,7 +190,15 @@ export default function ForecastsPage() {
       if (!itemData[record.item][month]) {
         itemData[record.item][month] = 0;
       }
-      itemData[record.item][month] += record.qty;
+
+      const convertedQty =
+        record.qty *
+        (allItemsList.find((itm: any) => itm.item_name === record.item)
+          ?.item_units[record?.unit] /
+          allItemsList.find((itm: any) => itm.item_name === record.item)
+            ?.item_units["kg"] || 1);
+
+      itemData[record.item][month] += convertedQty;
     });
 
     // Process item forecast data
@@ -242,7 +253,15 @@ export default function ForecastsPage() {
       if (!customerData[record.customer_name][month]) {
         customerData[record.customer_name][month] = 0;
       }
-      customerData[record.customer_name][month] += record.qty;
+
+      const convertedQty =
+        record.qty *
+        (allItemsList.find((itm: any) => itm.item_name === record.item)
+          ?.item_units[record?.unit] /
+          allItemsList.find((itm: any) => itm.item_name === record.item)
+            ?.item_units["kg"] || 1);
+
+      customerData[record.customer_name][month] += convertedQty;
     });
 
     // Process customer forecast data (filtered by selected item)
@@ -334,59 +353,65 @@ export default function ForecastsPage() {
     );
   };
 
-  // Load initial data
-  useEffect(() => {
-    loadData();
-  }, []);
+  const refreshForecasts = async (forecastGenerationId: string) => {
+    try {
+      const [forecastResults] = await Promise.all([
+        forecastService.getForecastsByGenerationId(forecastGenerationId),
+      ]);
 
-  // Update analytics when forecasts change
-  useEffect(() => {
-    if (itemForecasts.length > 0) {
-      // Convert itemForecasts to the legacy format for analytics processing
-      const itemForecastsLegacy = itemForecasts.map((forecast) => ({
-        ...forecast,
-        customer_name: "All Customers", // For item-level analytics
-      }));
-      setItemAnalytics(
-        forecastService.processItemAnalytics(itemForecastsLegacy)
-      );
-    }
+      // Set the data
+      setItemForecasts(forecastResults?.item_forecasts || []);
+      setCustomerForecasts(forecastResults?.customer_forecasts || []);
 
-    if (customerForecasts.length > 0) {
-      setCustomerAnalytics(
-        forecastService.processCustomerAnalytics(customerForecasts)
-      );
+      if (
+        forecastResults?.item_forecasts &&
+        forecastResults?.item_forecasts.length > 0
+      ) {
+        const firstItem = forecastResults?.item_forecasts[0].item_name;
+        setSelectedFilter({ type: "item", value: firstItem });
+
+        setItemAnalytics(forecastService.processItemAnalytics(itemForecasts));
+      }
+
+      if (
+        forecastResults?.customer_forecasts &&
+        forecastResults?.customer_forecasts?.length > 0
+      ) {
+        setCustomerAnalytics(
+          forecastService.processCustomerAnalytics(
+            forecastResults?.customer_forecasts
+          )
+        );
+      }
+    } catch (err: any) {
+      console.error("Error refreshing forecasts:", err);
     }
-  }, [itemForecasts, customerForecasts]);
+  };
 
   const loadData = async () => {
     try {
       setLoading(true);
 
       // Load all data in parallel
-      const [
-        itemForecastResults,
-        customerForecastResults,
-        salesData,
-        forecastHistory,
-      ] = await Promise.all([
-        forecastService.getItemForecastResults(),
-        forecastService.getCustomerForecastResults(),
+      const [salesData, forecastHistory, itemsList] = await Promise.all([
         dataHistoryService.getHistoricalSales(),
         forecastService.getHistoricalForecastList(),
+        masterDataService.getItems(),
       ]);
 
-      // Set the data
-      setItemForecasts(itemForecastResults || []);
-      setCustomerForecasts(customerForecastResults || []);
       setHistoricalSales(salesData || []);
       setHistoricalForecasts(forecastHistory || []);
+      setAllItemsList(itemsList || []);
 
-      // Set default filter to first item if available
-      if (itemForecastResults && itemForecastResults.length > 0) {
-        const firstItem = itemForecastResults[0].item_name;
-        setSelectedFilter({ type: "item", value: firstItem });
-      }
+      const latestForecast = forecastHistory.reduce(
+        (latest: any, current: any) => {
+          const latestDate = new Date(latest.created_at);
+          const currentDate = new Date(current.created_at);
+          return currentDate > latestDate ? current : latest;
+        }
+      );
+
+      setCurrentForecastVersion(latestForecast?.generation_batch_id);
     } catch (err: any) {
       console.error("Error loading data:", err);
       setItemForecasts([]);
@@ -398,20 +423,14 @@ export default function ForecastsPage() {
     }
   };
 
-  // Efficient update function that doesn't show loading overlay
-  const refreshForecasts = async () => {
-    try {
-      const [itemForecastResults, customerForecastResults] = await Promise.all([
-        forecastService.getItemForecastResults(),
-        forecastService.getCustomerForecastResults(),
-      ]);
-      setItemForecasts(itemForecastResults || []);
-      setCustomerForecasts(customerForecastResults || []);
-    } catch (err: any) {
-      console.error("Error refreshing forecasts:", err);
-      // Don't show error for background refresh
-    }
-  };
+  // Load initial data
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  useEffect(() => {
+    refreshForecasts(currentForecastVersion);
+  }, [currentForecastVersion]);
 
   const generateForecasts = async () => {
     try {
@@ -475,7 +494,6 @@ export default function ForecastsPage() {
           name: item.item_name,
           total_predicted_quantity: item.total_predicted_quantity,
           forecast_count: item.forecast_count,
-          customers: item.customers.join("; "),
         }));
         const customerData = customerAnalytics.map((customer) => ({
           type: "Customer",
@@ -538,14 +556,6 @@ export default function ForecastsPage() {
     }
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: "INR",
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
-
   const renderItemDistribution = () => {
     const chartData = itemAnalytics.slice(0, 8).map((item, index) => ({
       ...item,
@@ -571,7 +581,7 @@ export default function ForecastsPage() {
               cy="50%"
               labelLine={false}
               label={({ item_name, total_predicted_quantity }) =>
-                `${item_name}: ${total_predicted_quantity.toFixed(0)}`
+                `${item_name}: ${total_predicted_quantity.toFixed(0)} kg`
               }
               outerRadius={80}
               fill="#8884d8"
@@ -583,7 +593,7 @@ export default function ForecastsPage() {
             </Pie>
             <Tooltip
               formatter={(value) => [
-                `${Number(value).toFixed(0)} units`,
+                `${Number(value).toFixed(0)} kg`,
                 "Predicted Quantity",
               ]}
             />
@@ -619,7 +629,7 @@ export default function ForecastsPage() {
             <YAxis />
             <Tooltip
               formatter={(value) => [
-                `${Number(value).toFixed(0)} units`,
+                `${Number(value).toFixed(0)} kg`,
                 "Predicted Quantity",
               ]}
             />
@@ -631,158 +641,46 @@ export default function ForecastsPage() {
   };
 
   const renderTrendAnalysis = () => {
-    // If no specific filter is selected, process all data
-    const filterItem =
-      selectedFilter.type === "item" && selectedFilter.value
-        ? selectedFilter.value
-        : undefined;
-    const filterCustomer =
-      selectedFilter.type === "customer" && selectedFilter.value
-        ? selectedFilter.value
-        : undefined;
+    // Get the trend data based on filter type
+    let trendData: Array<{
+      month: string;
+      historical_quantity: number;
+      forecast_quantity: number;
+    }> = [];
 
-    const trendData =
-      historicalSales.length > 0 && customerForecasts.length > 0
-        ? forecastService.processHistoricalVsForecastData(
-            historicalSales,
-            customerForecasts,
-            filterItem,
-            filterCustomer
-          )
-        : [];
-    if (trendData.length === 0) {
-      return (
-        <Box
-          style={{
-            boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
-            padding: "1rem",
-            borderRadius: 8,
-          }}
-        >
-          <Group justify="space-between" mb="md">
-            <Title order={4}>Historical vs Forecast Trend</Title>
-            <Group gap="xs">
-              <Select
-                size="sm"
-                value={selectedFilter.type}
-                onChange={(value) =>
-                  setSelectedFilter((prev) => ({
-                    ...prev,
-                    type: value as "item" | "customer",
-                    value: "",
-                  }))
-                }
-                data={[
-                  { value: "item", label: "By Item" },
-                  { value: "customer", label: "By Customer" },
-                ]}
-                w={120}
-              />
-              <Select
-                size="sm"
-                placeholder={`Select ${selectedFilter.type}`}
-                value={selectedFilter.value}
-                onChange={(value) =>
-                  setSelectedFilter((prev) => ({ ...prev, value: value || "" }))
-                }
-                data={[
-                  { value: "", label: `All ${selectedFilter.type}s` },
-                  ...(selectedFilter.type === "item"
-                    ? uniqueItems.map((item) => ({ value: item, label: item }))
-                    : uniqueCustomers.map((customer) => ({
-                        value: customer,
-                        label: customer,
-                      }))),
-                ]}
-                searchable
-                w={200}
-              />
-            </Group>
-          </Group>
-          <Text c="dimmed" ta="center" py="xl">
-            {historicalSales.length === 0 || customerForecasts.length === 0
-              ? "No historical sales or forecast data available"
-              : "No data available for the selected filter"}
-          </Text>
-        </Box>
+    if (selectedFilter.type === "item") {
+      // Use item forecasts when filtering by item
+      const filterItem = selectedFilter.value || undefined;
+      trendData = forecastService.processItemTrendData(
+        historicalSales,
+        itemForecasts,
+        filterItem
+      );
+    } else {
+      // Use customer forecasts when filtering by customer
+      const filterCustomer = selectedFilter.value || undefined;
+      trendData = forecastService.processCustomerTrendData(
+        historicalSales,
+        customerForecasts,
+        filterCustomer
       );
     }
 
-    // Combine historical and forecast data for the selected filter
-    const combinedData = trendData
-      .flatMap((item) => {
-        const historical = item.historical_data.map((h) => ({
-          month: h.month,
-          quantity: h.quantity,
-          value: h.value,
-          type: "Historical",
-          item_customer: `${item.item_name} - ${item.customer_name}`,
-        }));
-
-        const forecast = item.forecast_data.map((f) => ({
-          month: f.month,
-          quantity: f.quantity,
-          value: f.value,
-          type: "Forecast",
-          item_customer: `${item.item_name} - ${item.customer_name}`,
-        }));
-
-        return [...historical, ...forecast];
-      })
-      .sort((a, b) => a.month.localeCompare(b.month));
-
-    // Get unique months for the chart
-    const monthlyData = Array.from(
-      new Map(
-        combinedData.map((item) => [
-          item.month,
-          combinedData
-            .filter((d) => d.month === item.month)
-            .reduce(
-              (acc, curr) => ({
-                month: item.month,
-                historical_quantity:
-                  acc.historical_quantity +
-                  (curr.type === "Historical" ? curr.quantity : 0),
-                forecast_quantity:
-                  acc.forecast_quantity +
-                  (curr.type === "Forecast" ? curr.quantity : 0),
-                historical_value:
-                  acc.historical_value +
-                  (curr.type === "Historical" ? curr.value : 0),
-                forecast_value:
-                  acc.forecast_value +
-                  (curr.type === "Forecast" ? curr.value : 0),
-              }),
-              {
-                month: item.month,
-                historical_quantity: 0,
-                forecast_quantity: 0,
-                historical_value: 0,
-                forecast_value: 0,
-              }
-            ),
-        ])
-      ).values()
-    );
-
-    if (!monthlyData || monthlyData.length === 0) {
-      return (
-        <Card shadow="sm" padding="lg" radius="md">
-          <Group justify="space-between" mb="md">
-            <Title order={4}>Historical vs Forecast Trend</Title>
-          </Group>
-          <Text c="dimmed" ta="center" py="xl">
-            No data available for trend analysis
-          </Text>
-        </Card>
+    const hasData =
+      trendData.length > 0 &&
+      trendData.some(
+        (d) => d.historical_quantity > 0 || d.forecast_quantity > 0
       );
-    }
+
+    console.log({ trendData });
 
     return (
       <Card shadow="sm" padding="lg" radius="md">
         <Group justify="space-between" mb="md">
-          <Title order={4}>Historical vs Forecast Trend</Title>
+          <Title order={4}>
+            Historical vs Forecast Trend -{" "}
+            {selectedFilter.type === "item" ? "By Item" : "By Customer"}
+          </Title>
           <Group gap="xs">
             <Select
               size="sm"
@@ -811,66 +709,68 @@ export default function ForecastsPage() {
                 { value: "", label: `All ${selectedFilter.type}s` },
                 ...(selectedFilter.type === "item"
                   ? uniqueItems.map((item) => ({ value: item, label: item }))
-                  : uniqueCustomers.map((customer) => ({
-                      value: customer,
-                      label: customer,
-                    }))),
+                  : uniqueCustomers
+                      .filter((customer) => customer !== "N/A")
+                      .map((customer) => ({
+                        value: customer,
+                        label: customer,
+                      }))),
               ]}
               searchable
               w={200}
             />
           </Group>
         </Group>
-        <ResponsiveContainer width="100%" height={400}>
-          <ComposedChart data={monthlyData}>
-            <CartesianGrid strokeDasharray="3 3" />
-            <XAxis dataKey="month" />
-            <YAxis yAxisId="left" />
-            <YAxis yAxisId="right" orientation="right" />
-            <Tooltip
-              formatter={(value, name) => [
-                typeof name === "string" && name.includes("quantity")
-                  ? `${Number(value).toFixed(0)} units`
-                  : formatCurrency(Number(value)),
-                typeof name === "string"
-                  ? name
-                      .replace("_", " ")
-                      .replace(/\b\w/g, (l: string) => l.toUpperCase())
-                  : String(name),
-              ]}
-            />
-            <Bar
-              yAxisId="left"
-              dataKey="historical_quantity"
-              fill="#10b981"
-              name="historical_quantity"
-            />
-            <Bar
-              yAxisId="left"
-              dataKey="forecast_quantity"
-              fill="#8b5cf6"
-              name="forecast_quantity"
-            />
-            <Line
-              yAxisId="right"
-              type="monotone"
-              dataKey="historical_value"
-              stroke="#10b981"
-              strokeWidth={2}
-              name="historical_value"
-              dot={{ r: 4 }}
-            />
-            <Line
-              yAxisId="right"
-              type="monotone"
-              dataKey="forecast_value"
-              stroke="#8b5cf6"
-              strokeWidth={2}
-              name="forecast_value"
-              dot={{ r: 4 }}
-            />
-          </ComposedChart>
-        </ResponsiveContainer>
+
+        {!hasData ? (
+          <Text c="dimmed" ta="center" py="xl">
+            {historicalSales.length === 0
+              ? "No historical sales data available"
+              : selectedFilter.value
+              ? `No data available for ${selectedFilter.type}: ${selectedFilter.value}`
+              : `No ${selectedFilter.type} data available`}
+          </Text>
+        ) : (
+          <ResponsiveContainer width="100%" height={400}>
+            <ComposedChart data={trendData}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis
+                dataKey="month"
+                tickFormatter={(value) => {
+                  const date = new Date(value + "-01");
+                  return `${date.toLocaleString("default", {
+                    month: "short",
+                  })} ${date.getFullYear()}`;
+                }}
+              />
+              <YAxis />
+              <Tooltip
+                formatter={(value, name) => [
+                  `${Number(value).toFixed(0)} kg`,
+                  name === "historical_quantity" ? "Historical" : "Forecast",
+                ]}
+                labelFormatter={(label) => {
+                  const date = new Date(label + "-01");
+                  return `${date.toLocaleString("default", {
+                    month: "long",
+                  })} ${date.getFullYear()}`;
+                }}
+              />
+              <Bar
+                dataKey="historical_quantity"
+                fill="#10b981"
+                name="Historical"
+                fillOpacity={0.8}
+              />
+              <Bar
+                dataKey="forecast_quantity"
+                fill="#8b5cf6"
+                name="Forecast"
+                fillOpacity={0.8}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        )}
       </Card>
     );
   };
