@@ -231,12 +231,13 @@ class ForecastService {
   async getHistoricalForecastList(): Promise<any[]> {
     try {
       const response = await apiUtils.get("/forecast/history/");
-      const data = response.data || response;
 
-      if (data.success) {
-        return data.data;
+      if (response.success) {
+        return response.data;
       } else {
-        throw new Error(data.message || "Failed to fetch historical forecasts");
+        throw new Error(
+          response.message || "Failed to fetch historical forecasts"
+        );
       }
     } catch (error: any) {
       console.error("Get historical forecast list error:", error);

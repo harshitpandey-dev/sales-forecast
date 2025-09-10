@@ -81,7 +81,9 @@ export default function ForecastsPage() {
     type: "item" | "customer";
     value: string;
   }>({ type: "item", value: "" });
-
+  const [historicalForecasts, setHistoricalForecasts] = useState<any[]>([]);
+  const [currentForecastVersion, setCurrentForecastVersion] =
+    useState<string>("");
   const [
     selectedItemForCustomerRequirements,
     setSelectedItemForCustomerRequirements,
@@ -168,7 +170,7 @@ export default function ForecastsPage() {
     }
   };
 
-  // Process data for item table - shows total item forecasts for different months
+  // Process data for item table - shows total item forecasts for different months in kg
   const itemTableData = useMemo(() => {
     const itemData: Record<string, any> = {};
 
@@ -178,7 +180,7 @@ export default function ForecastsPage() {
       if (!itemData[record.item]) {
         itemData[record.item] = {
           name: record.item,
-          unit: record.unit || "Pieces",
+          unit: "kg",
           total_forecast: 0,
         };
       }
@@ -198,9 +200,9 @@ export default function ForecastsPage() {
       if (!itemData[item]) {
         itemData[item] = {
           name: item,
-          unit: "Pieces",
+          unit: "kg",
           total_forecast: 0,
-          id: forecast.id, // Add ID for editing
+          id: forecast.id,
         };
       }
 
@@ -213,7 +215,7 @@ export default function ForecastsPage() {
     });
 
     return Object.values(itemData);
-  }, [salesData, itemForecasts]);
+  }, [itemForecasts]);
 
   // Process data for customer table - shows item requirements for each customer
   const customerTableData = useMemo(() => {
@@ -234,6 +236,7 @@ export default function ForecastsPage() {
         customerData[record.customer_name] = {
           customer: record.customer_name,
           total_forecast: 0,
+          unit: "kg",
         };
       }
       if (!customerData[record.customer_name][month]) {
@@ -260,6 +263,7 @@ export default function ForecastsPage() {
         customerData[customer] = {
           customer: customer,
           total_forecast: 0,
+          unit: "kg",
         };
       }
 
@@ -273,7 +277,7 @@ export default function ForecastsPage() {
     });
 
     return Object.values(customerData);
-  }, [salesData, customerForecasts, selectedItemForCustomerRequirements]);
+  }, [customerForecasts, selectedItemForCustomerRequirements]);
 
   // Component for Items Forecast Table
   const ItemsForecastTable = () => {
@@ -360,17 +364,23 @@ export default function ForecastsPage() {
       setLoading(true);
 
       // Load all data in parallel
-      const [itemForecastResults, customerForecastResults, salesData] =
-        await Promise.all([
-          forecastService.getItemForecastResults(),
-          forecastService.getCustomerForecastResults(),
-          dataHistoryService.getHistoricalSales(),
-        ]);
+      const [
+        itemForecastResults,
+        customerForecastResults,
+        salesData,
+        forecastHistory,
+      ] = await Promise.all([
+        forecastService.getItemForecastResults(),
+        forecastService.getCustomerForecastResults(),
+        dataHistoryService.getHistoricalSales(),
+        forecastService.getHistoricalForecastList(),
+      ]);
 
       // Set the data
       setItemForecasts(itemForecastResults || []);
       setCustomerForecasts(customerForecastResults || []);
       setHistoricalSales(salesData || []);
+      setHistoricalForecasts(forecastHistory || []);
 
       // Set default filter to first item if available
       if (itemForecastResults && itemForecastResults.length > 0) {
@@ -382,6 +392,7 @@ export default function ForecastsPage() {
       setItemForecasts([]);
       setCustomerForecasts([]);
       setHistoricalSales([]);
+      setHistoricalForecasts([]);
     } finally {
       setLoading(false);
     }
@@ -601,8 +612,8 @@ export default function ForecastsPage() {
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis
               dataKey="customer_name"
-              angle={0}
-              textAnchor="middle"
+              angle={45}
+              textAnchor="start"
               height={80}
             />
             <YAxis />
@@ -630,7 +641,6 @@ export default function ForecastsPage() {
         ? selectedFilter.value
         : undefined;
 
-    // Get trend data based on current filter
     const trendData =
       historicalSales.length > 0 && customerForecasts.length > 0
         ? forecastService.processHistoricalVsForecastData(
@@ -640,7 +650,6 @@ export default function ForecastsPage() {
             filterCustomer
           )
         : [];
-
     if (trendData.length === 0) {
       return (
         <Box
@@ -925,6 +934,23 @@ export default function ForecastsPage() {
             </Text>
           </Stack>
           <Group>
+            <Select
+              value={currentForecastVersion}
+              onChange={(value) => setCurrentForecastVersion(value || "")}
+              data={[
+                ...historicalForecasts.map((forecast) => ({
+                  value: forecast.generation_batch_id,
+                  label: `${new Date(
+                    forecast.created_at
+                  ).toLocaleDateString()} - ${new Date(
+                    forecast.created_at
+                  ).toLocaleTimeString()}`,
+                })),
+              ]}
+              placeholder="Select Forecast Version"
+              style={{ minWidth: 250 }}
+              searchable
+            />
             <Button
               onClick={generateForecasts}
               loading={isGenerating}

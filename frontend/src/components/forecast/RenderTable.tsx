@@ -169,8 +169,8 @@ export function RenderTable({
     );
   }
 
-  const stickyLeftOffset = isItemTable ? 200 : 200;
-  const unitColumnWidth = isItemTable ? 80 : 0;
+  const stickyLeftOffset = 200;
+  const unitColumnWidth = 80;
   const months = generateMonths();
 
   return (
@@ -242,26 +242,23 @@ export function RenderTable({
                 </div>
               </th>
 
-              {/* Unit Column for Items */}
-              {isItemTable && (
-                <th
-                  style={{
-                    border: "1px solid #dee2e6",
-                    backgroundColor: "#f8f9fa",
-                    position: "sticky",
-                    left: `${stickyLeftOffset}px`,
-                    zIndex: 20,
-                    minWidth: `${unitColumnWidth}px`,
-                    maxWidth: `${unitColumnWidth}px`,
-                  }}
-                >
-                  <div style={{ padding: "8px", textAlign: "center" }}>
-                    <Text fw={600} size="sm">
-                      Unit
-                    </Text>
-                  </div>
-                </th>
-              )}
+              <th
+                style={{
+                  border: "1px solid #dee2e6",
+                  backgroundColor: "#f8f9fa",
+                  position: "sticky",
+                  left: `${stickyLeftOffset}px`,
+                  zIndex: 20,
+                  minWidth: `${unitColumnWidth}px`,
+                  maxWidth: `${unitColumnWidth}px`,
+                }}
+              >
+                <div style={{ padding: "8px", textAlign: "center" }}>
+                  <Text fw={600} size="sm">
+                    Unit
+                  </Text>
+                </div>
+              </th>
 
               {/* Month Columns */}
               {months.map((month) => (
@@ -325,26 +322,23 @@ export function RenderTable({
                   </div>
                 </td>
 
-                {/* Unit Column for Items */}
-                {isItemTable && (
-                  <td
-                    style={{
-                      border: "1px solid #dee2e6",
-                      position: "sticky",
-                      left: `${stickyLeftOffset}px`,
-                      backgroundColor: index % 2 === 0 ? "#ffffff" : "#f8f9fa",
-                      zIndex: 5,
-                      minWidth: `${unitColumnWidth}px`,
-                      maxWidth: `${unitColumnWidth}px`,
-                    }}
-                  >
-                    <div style={{ padding: "4px", textAlign: "center" }}>
-                      <Text size="sm" c="dimmed">
-                        {row.unit}
-                      </Text>
-                    </div>
-                  </td>
-                )}
+                <td
+                  style={{
+                    border: "1px solid #dee2e6",
+                    position: "sticky",
+                    left: `${stickyLeftOffset}px`,
+                    backgroundColor: index % 2 === 0 ? "#ffffff" : "#f8f9fa",
+                    zIndex: 5,
+                    minWidth: `${unitColumnWidth}px`,
+                    maxWidth: `${unitColumnWidth}px`,
+                  }}
+                >
+                  <div style={{ padding: "4px", textAlign: "center" }}>
+                    <Text size="sm" c="dimmed">
+                      {row.unit}
+                    </Text>
+                  </div>
+                </td>
 
                 {/* Month Data Columns */}
                 {months.map((month) => {
@@ -429,9 +423,7 @@ export function RenderTable({
                             c={isForecast ? "blue.8" : "dark"}
                           >
                             {displayValue > 0
-                              ? isItemTable
-                                ? displayValue.toLocaleString()
-                                : `₹${displayValue.toLocaleString()}`
+                              ? displayValue.toLocaleString()
                               : ""}
                           </Text>
                         )}
