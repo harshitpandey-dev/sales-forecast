@@ -41,6 +41,7 @@ interface RenderTableProps {
   isItemTable: boolean;
   isEditable?: boolean;
   onCellEdit?: (row: any, field: string, value: number) => void;
+  refDate?: string;
 }
 
 export function RenderTable({
@@ -48,6 +49,7 @@ export function RenderTable({
   isItemTable,
   isEditable = true,
   onCellEdit,
+  refDate,
 }: RenderTableProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [sortConfig, setSortConfig] = useState<{
@@ -126,7 +128,7 @@ export function RenderTable({
 
   const generateMonths = () => {
     const months = [];
-    const currentDate = new Date();
+    const currentDate = new Date(refDate ? refDate : new Date());
 
     // Add last 6 months (historical)
     for (let i = 5; i >= 0; i--) {

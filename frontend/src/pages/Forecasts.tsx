@@ -221,6 +221,8 @@ export default function ForecastsPage() {
     return Object.values(itemData);
   }, [itemForecasts]);
 
+  console.log({ itemTableData });
+
   // Process data for customer table - shows item requirements for each customer
   const customerTableData = useMemo(() => {
     const customerData: Record<string, any> = {};
@@ -311,6 +313,11 @@ export default function ForecastsPage() {
             isItemTable={true}
             isEditable={true}
             onCellEdit={handleCellEdit}
+            refDate={
+              historicalForecasts?.find(
+                (his) => his?.generation_batch_id === currentForecastVersion
+              )?.generation_month
+            }
           />
         </Stack>
       </div>
@@ -347,6 +354,11 @@ export default function ForecastsPage() {
             data={customerTableData}
             isItemTable={false}
             isEditable={false}
+            refDate={
+              historicalForecasts?.find(
+                (his) => his?.generation_batch_id === currentForecastVersion
+              )?.generation_month
+            }
           />
         </Stack>
       </div>
