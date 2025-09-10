@@ -30,7 +30,7 @@ class ExcelService:
     MAX_ROWS = 10000
     CHUNK_SIZE = 2000  # Increased for better performance
     TEMPLATE_VERSION = "v1.0"
-    ERROR_LOG_RETENTION_DAYS = 7
+    ERROR_LOG_RETENTION_DAYS = 90
     
     @staticmethod
     def generate_template():
@@ -63,30 +63,7 @@ class ExcelService:
             'rate': 'Rate',
             'total_value': 'Total Value'
         }
-        
-        # Sample data to show format
-        sample_data = [
-            {
-                'date': '2024-01-15',
-                'invoice_number': 'INV-001',
-                'customer': 'ABC Manufacturing',
-                'item': 'Hex Bolt M8x40',
-                'quantity': 1000,
-                'unit': 'pcs',
-                'rate': 2.50,
-                'total_value': '=E2*G2'  # Formula for total calculation
-            },
-            {
-                'date': '2024-01-16', 
-                'invoice_number': '',  # Empty invoice number example
-                'customer': 'N/A',  # N/A customer example
-                'item': 'Steel Rod 10mm',
-                'quantity': 25,
-                'unit': 'kg',
-                'rate': 0,  # Zero rate example
-                'total_value': '=E3*G3'  # Formula for total calculation
-            }
-        ]
+    
         
         # Create Excel file in memory
         output = io.BytesIO()
@@ -114,16 +91,6 @@ class ExcelService:
         for col_num, header in enumerate(headers, 1):
             display_name = header_display_names.get(header, header.replace('_', ' ').title())
             cell = worksheet.cell(row=1, column=col_num, value=display_name)
-            
-        # Add sample data
-        for row_num, row_data in enumerate(sample_data, 2):
-            for col_num, header in enumerate(headers, 1):
-                value = row_data[header]
-                cell = worksheet.cell(row=row_num, column=col_num, value=value)
-                
-                # Add formula for total_value column
-                if header == 'total_value' and isinstance(value, str) and value.startswith('='):
-                    cell.value = value
         
         # Format and protect headers
         ExcelService._format_headers(worksheet, headers)
@@ -472,8 +439,9 @@ class ExcelService:
                 }
             
             # Filter out completely empty rows (where all essential fields are empty/NaN)
-            # Essential fields: date, customer, item, quantity (these should have data for a valid row)
-            essential_fields = ['date', 'customer', 'item', 'quantity']
+            # Essential fields: date, item, quantity, unit (these should have data for a valid row)
+            # Customer is optional and can be empty
+            essential_fields = ['date', 'item', 'quantity', 'unit']
             
             # More robust empty row detection
             def is_row_empty(row):
@@ -672,26 +640,37 @@ class ExcelService:
             if pd.isna(row['date']) or str(row['date']).strip() == '':
                 errors.append("Date is required")
             else:
-                # Try to parse date
-                if isinstance(row['date'], str):
-                    parsed_date = pd.to_datetime(row['date'], errors='coerce')
-                    if pd.isna(parsed_date):
-                        errors.append("Invalid date format")
+                date_value = None
+                # Try to parse date with multiple methods
+                if isinstance(row['date'], (datetime, date)):
+                    if isinstance(row['date'], datetime):
+                        date_value = row['date'].date()
                     else:
-                        date_value = parsed_date.date()
-                elif isinstance(row['date'], datetime):
-                    date_value = row['date'].date()
+                        date_value = row['date']
                 else:
-                    parsed_date = pd.to_datetime(str(row['date']), errors='coerce')
-                    if pd.isna(parsed_date):
-                        errors.append("Invalid date format")
-                    else:
-                        date_value = parsed_date.date()
+                    # Try parsing as string with multiple formats
+                    date_str = str(row['date']).strip()
+                    try:
+                        # Try pandas parsing first
+                        parsed_date = pd.to_datetime(date_str, errors='coerce')
+                        if not pd.isna(parsed_date):
+                            date_value = parsed_date.date()
+                        else:
+                            # Try manual parsing for common formats
+                            for date_format in ['%Y-%m-%d', '%m/%d/%Y', '%d/%m/%Y', '%Y/%m/%d', '%d-%m-%Y']:
+                                try:
+                                    date_value = datetime.strptime(date_str, date_format).date()
+                                    break
+                                except ValueError:
+                                    continue
+                    except Exception:
+                        pass
                 
-                # Check if future date (only if date_value is set and valid)
-                if 'date_value' in locals() and date_value > date.today():
+                if date_value is None:
+                    errors.append("Invalid date format. Use YYYY-MM-DD format")
+                elif date_value > date.today():
                     errors.append(f"Date {date_value} is in the future")
-                elif 'date_value' in locals():
+                else:
                     data['date'] = date_value
         except Exception as e:
             logger.error(f"Date validation error: {e}")
@@ -722,16 +701,21 @@ class ExcelService:
         
         # 5. Quantity validation (positive integer, rounded if decimal)
         try:
-            if pd.isna(row['quantity']):
+            if pd.isna(row['quantity']) or str(row['quantity']).strip() == '':
                 errors.append("Quantity is required")
             else:
-                quantity = Decimal(str(row['quantity']))
-                if quantity <= 0:
-                    errors.append("Quantity must be greater than 0")
-                else:
-                    # Round to nearest integer if it's a decimal
-                    data['quantity'] = int(round(float(quantity)))
-        except (InvalidOperation, ValueError):
+                quantity_str = str(row['quantity']).strip()
+                try:
+                    quantity = float(quantity_str)
+                    if quantity <= 0:
+                        errors.append("Quantity must be greater than 0")
+                    else:
+                        # Round to nearest integer if it's a decimal
+                        data['quantity'] = int(round(quantity))
+                except (ValueError, TypeError):
+                    errors.append("Invalid quantity format")
+        except Exception as e:
+            logger.error(f"Quantity validation error: {e}")
             errors.append("Invalid quantity format")
         
         # 6. Unit validation (required, must be pcs, kg, or bag)
@@ -757,34 +741,39 @@ class ExcelService:
         except (InvalidOperation, ValueError):
             errors.append("Invalid rate format")
         
-        # 8. Total value validation - must match quantity × rate
+        # 8. Total value validation - auto-calculate if missing or invalid
         if 'quantity' in data and 'rate' in data:
             calculated_total = data['quantity'] * data['rate']
             
+            # Always use calculated total regardless of provided value
+            # This makes it more user-friendly and less prone to formula issues
+            data['total_value'] = calculated_total
+            
+            # Optional: Still validate provided total but don't reject the row
             try:
-                if pd.isna(row['total_value']):
-                    # Use calculated value if not provided
-                    data['total_value'] = calculated_total
-                else:
+                if not pd.isna(row['total_value']) and str(row['total_value']).strip() != '':
                     provided_total = Decimal(str(row['total_value']))
-                    # Allow small rounding differences (0.01)
-                    if abs(calculated_total - provided_total) > Decimal('0.01'):
-                        errors.append(f"Total value {provided_total} does not match quantity × rate = {calculated_total}")
-                    else:
-                        data['total_value'] = provided_total
+                    # Allow reasonable rounding differences but don't reject
+                    if abs(calculated_total - provided_total) > Decimal('0.02'):
+                        # Log warning but don't add error - just use calculated value
+                        logger.warning(f"Row {row_number}: Provided total {provided_total} differs from calculated {calculated_total}, using calculated value")
             except (InvalidOperation, ValueError):
-                errors.append("Invalid total value format")
-        elif 'quantity' not in data or 'rate' not in data:
-            # Cannot calculate total if quantity or rate is missing
-            if not pd.isna(row['total_value']):
-                try:
+                # Invalid total value format, but we'll use calculated so no error
+                pass
+        else:
+            # If we can't calculate (missing quantity or rate), try to use provided value
+            try:
+                if not pd.isna(row['total_value']) and str(row['total_value']).strip() != '':
                     total_value = Decimal(str(row['total_value']))
                     if total_value < 0:
                         errors.append("Total value must be non-negative")
                     else:
                         data['total_value'] = total_value
-                except (InvalidOperation, ValueError):
-                    errors.append("Invalid total value format")
+                else:
+                    # Set total to 0 if everything is missing
+                    data['total_value'] = Decimal('0')
+            except (InvalidOperation, ValueError):
+                data['total_value'] = Decimal('0')
         
         return {
             'valid': len(errors) == 0,
@@ -835,7 +824,7 @@ class ExcelService:
                         defaults={'customer_name': row_data['customer']}
                     )
                 
-                # Get or create item with default units for new items
+                # Get or create item using the existing 'unit' field from database
                 item, item_created = Item.objects.get_or_create(
                     company=company,
                     item_name__iexact=row_data['item'],
@@ -1044,16 +1033,26 @@ class ExcelService:
         # Prepare error data
         error_data = []
         for error_log in error_logs:
-            row_data = error_log.row_data or {}
+            # Handle row_data which might be JSON string or dict
+            try:
+                if isinstance(error_log.row_data, str):
+                    row_data = json.loads(error_log.row_data) if error_log.row_data else {}
+                else:
+                    row_data = error_log.row_data or {}
+            except json.JSONDecodeError:
+                row_data = {}
             
             # Clean row data to handle NaT and other non-serializable values
             cleaned_row_data = {}
             for key, value in row_data.items():
-                if pd.isna(value):
-                    cleaned_row_data[key] = ''
-                elif hasattr(value, 'isoformat'):
-                    cleaned_row_data[key] = value.isoformat()
-                else:
+                try:
+                    if value is None or (hasattr(value, '__class__') and 'NaT' in str(type(value))):
+                        cleaned_row_data[key] = ''
+                    elif hasattr(value, 'isoformat'):
+                        cleaned_row_data[key] = value.isoformat()
+                    else:
+                        cleaned_row_data[key] = str(value) if value is not None else ''
+                except Exception:
                     cleaned_row_data[key] = str(value) if value is not None else ''
             
             error_data.append({
@@ -1203,31 +1202,6 @@ class ExcelService:
         
         # Track errors for each row
         row_errors = {}
-        
-        # First, validate unit compatibility for existing items
-        for i, row_data in enumerate(valid_rows):
-            try:
-                # Check if item already exists
-                existing_item = Item.objects.filter(
-                    company=company,
-                    item_name__iexact=row_data['item']
-                ).first()
-                
-                if existing_item and existing_item.item_units:
-                    # Check if the unit is valid for this existing item
-                    valid_units = list(existing_item.item_units.keys())
-                    if row_data['unit'] not in valid_units:
-                        error_msg = f"Unit '{row_data['unit']}' is not valid for item '{row_data['item']}'. Valid units: {', '.join(valid_units)}"
-                        if i not in row_errors:
-                            row_errors[i] = []
-                        row_errors[i].append(error_msg)
-                        
-            except Exception as e:
-                logger.error(f"Error validating unit for item '{row_data.get('item', '')}': {e}")
-                error_msg = f"Error validating unit for item '{row_data.get('item', '')}'"
-                if i not in row_errors:
-                    row_errors[i] = []
-                row_errors[i].append(error_msg)
         
         # Group data by invoice number for validation
         invoice_groups = {}
