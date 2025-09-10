@@ -10,6 +10,7 @@ from django.utils import timezone
 from django.conf import settings
 from datetime import datetime, timedelta
 import logging
+import uuid
 
 from .models import (
     Company, User, Item, Customer, HistoricalSales,
@@ -237,7 +238,6 @@ class ItemForecastView(generics.ListAPIView):
                 
         if batch_id:
             try:
-                import uuid
                 batch_uuid = uuid.UUID(batch_id)
                 queryset = queryset.filter(generation_batch_id=batch_uuid)
             except ValueError:
@@ -305,7 +305,12 @@ class CustomerForecastView(generics.ListAPIView):
             queryset = queryset.filter(item__item_name__icontains=item_name)
         
         if customer_name:
-            queryset = queryset.filter(customer__customer_name__icontains=customer_name)
+            if customer_name.lower() == 'n/a':
+                # Filter for records with null customers
+                queryset = queryset.filter(customer__isnull=True)
+            else:
+                # Filter for records with specific customer name
+                queryset = queryset.filter(customer__customer_name__icontains=customer_name)
         
         if month:
             try:
@@ -323,7 +328,6 @@ class CustomerForecastView(generics.ListAPIView):
                 
         if batch_id:
             try:
-                import uuid
                 batch_uuid = uuid.UUID(batch_id)
                 queryset = queryset.filter(generation_batch_id=batch_uuid)
             except ValueError:
@@ -381,7 +385,6 @@ class ForecastSummaryView(APIView):
             batch_id = request.query_params.get('batch_id', None)
             if batch_id:
                 try:
-                    import uuid
                     batch_id = uuid.UUID(batch_id)
                 except ValueError:
                     return Response({
@@ -507,7 +510,12 @@ class HistoricalSalesView(generics.ListAPIView):
             queryset = queryset.filter(item__item_name__icontains=item_name)
         
         if customer_name:
-            queryset = queryset.filter(customer__customer_name__icontains=customer_name)
+            if customer_name.lower() == 'n/a':
+                # Filter for records with null customers
+                queryset = queryset.filter(customer__isnull=True)
+            else:
+                # Filter for records with specific customer name
+                queryset = queryset.filter(customer__customer_name__icontains=customer_name)
         
         if start_date:
             try:

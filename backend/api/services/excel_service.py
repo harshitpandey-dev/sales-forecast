@@ -1362,25 +1362,42 @@ class ExcelService:
         }
     
     @staticmethod
-    def export_forecasts_to_csv(forecasts):
+    def export_forecasts_to_csv(item_forecasts, customer_forecasts):
         """
         Export forecast results to CSV format
         
         Args:
-            forecasts: QuerySet of ForecastResult objects
+            item_forecasts: QuerySet of ItemForecast objects
+            customer_forecasts: QuerySet of CustomerForecast objects
             
         Returns:
             HttpResponse: CSV file response
         """
         # Prepare data for CSV
         data = []
-        for forecast in forecasts:
+        
+        # Add item forecasts
+        for forecast in item_forecasts:
             data.append({
+                'Type': 'Item Forecast',
                 'Item': forecast.item.item_name,
-                'Customer': forecast.customer.customer_name,
+                'Customer': 'N/A',  # Item forecasts don't have specific customers
                 'Forecast Month': forecast.forecast_month.strftime('%Y-%m'),
                 'Predicted Quantity': forecast.predicted_quantity,
-                'Predicted Value': forecast.predicted_value,
+                'Final Quantity': forecast.final_quantity,
+                'User Edited': 'Yes' if forecast.is_edited_by_user else 'No',
+                'Created Date': forecast.created_at.strftime('%Y-%m-%d %H:%M:%S')
+            })
+        
+        # Add customer forecasts
+        for forecast in customer_forecasts:
+            data.append({
+                'Type': 'Customer Forecast',
+                'Item': forecast.item.item_name,
+                'Customer': forecast.customer.customer_name if forecast.customer else 'N/A',
+                'Forecast Month': forecast.forecast_month.strftime('%Y-%m'),
+                'Predicted Quantity': forecast.predicted_quantity,
+                'Final Quantity': forecast.final_quantity,
                 'User Edited': 'Yes' if forecast.is_edited_by_user else 'No',
                 'Created Date': forecast.created_at.strftime('%Y-%m-%d %H:%M:%S')
             })

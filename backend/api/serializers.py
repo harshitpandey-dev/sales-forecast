@@ -117,9 +117,14 @@ class HistoricalSalesSerializer(serializers.ModelSerializer):
         }
 
     def get_customer(self, obj):
-        return {
-            'customer_name': obj.customer.customer_name
-        }
+        if obj.customer:
+            return {
+                'customer_name': obj.customer.customer_name
+            }
+        else:
+            return {
+                'customer_name': 'N/A'
+            }
 
     def to_internal_value(self, data):
         """Override to handle nested customer and item data during updates"""
@@ -145,15 +150,19 @@ class HistoricalSalesSerializer(serializers.ModelSerializer):
         if 'customer' in validated_data:
             customer_data = validated_data.pop('customer')
             if isinstance(customer_data, dict) and 'customer_name' in customer_data:
-                customer_name = customer_data['customer_name']
-                try:
-                    customer = Customer.objects.get(
-                        company=instance.company, 
-                        customer_name=customer_name
-                    )
-                    validated_data['customer'] = customer
-                except Customer.DoesNotExist:
-                    raise serializers.ValidationError(f"Customer '{customer_name}' not found")
+                customer_name = customer_data['customer_name'].strip()
+                if customer_name and customer_name.lower() not in ['', 'n/a', 'null', 'none']:
+                    try:
+                        customer = Customer.objects.get(
+                            company=instance.company, 
+                            customer_name=customer_name
+                        )
+                        validated_data['customer'] = customer
+                    except Customer.DoesNotExist:
+                        raise serializers.ValidationError(f"Customer '{customer_name}' not found")
+                else:
+                    # Set customer to None for N/A or empty values
+                    validated_data['customer'] = None
         
         # Handle nested item update
         if 'item' in validated_data:
@@ -198,12 +207,15 @@ class HistoricalSalesCreateSerializer(serializers.Serializer):
                 defaults={'item_name': record['item']}
             )
 
-            # Get or create customer
-            customer, _ = Customer.objects.get_or_create(
-                company=company,
-                customer_name=record['customer_name'],
-                defaults={'customer_name': record['customer_name']}
-            )
+            # Get or create customer (handle null/empty customer names)
+            customer = None
+            customer_name = record.get('customer', '').strip()
+            if customer_name and customer_name.lower() not in ['', 'n/a', 'null', 'none']:
+                customer, _ = Customer.objects.get_or_create(
+                    company=company,
+                    customer_name=customer_name,
+                    defaults={'customer_name': customer_name}
+                )
 
             # Create historical sales record
             historical_sale = HistoricalSales.objects.create(
@@ -268,10 +280,13 @@ class ItemForecastSerializer(serializers.ModelSerializer):
 
 class CustomerForecastSerializer(serializers.ModelSerializer):
     item_name = serializers.CharField(source='item.item_name', read_only=True)
-    customer_name = serializers.CharField(source='customer.customer_name', read_only=True)
+    customer_name = serializers.SerializerMethodField()
     final_quantity = serializers.SerializerMethodField()
     final_value = serializers.SerializerMethodField()
     edited_by_username = serializers.CharField(source='edited_by.username', read_only=True)
+
+    def get_customer_name(self, obj):
+        return obj.customer.customer_name if obj.customer else 'N/A'
 
     class Meta:
         model = CustomerForecast
