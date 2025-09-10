@@ -152,12 +152,21 @@ class ForecastingService:
         customer_data = []
         
         for sale in historical_sales:
+            # Validate that required fields are present
+            if not sale.item or not sale.qty or not sale.unit or not sale.date:
+                logger.warning(f"Skipping sale record with missing required fields: item={bool(sale.item)}, qty={bool(sale.qty)}, unit={bool(sale.unit)}, date={bool(sale.date)}")
+                continue
+                
             # Get item unit conversion ratios
             item_units = sale.item.item_units or {}
             
             # Convert quantity to kg based on the unit used in the sale
             qty_in_kg = self._convert_to_kg(float(sale.qty), sale.unit, item_units)
             
+            # Skip if item name is "N/A"
+            if sale.item.item_name == 'N/A':
+                continue
+                
             # Common data for both datasets
             common_data = {
                 'item_id': sale.item.id,
@@ -173,8 +182,8 @@ class ForecastingService:
             # Add to all_data (for item forecasts) - includes data with null customers
             all_data.append(common_data.copy())
             
-            # Add to customer_data only if customer exists (for customer forecasts)
-            if sale.customer is not None:
+            # Add to customer_data only if customer exists and is not named 'N/A' (for customer forecasts)
+            if sale.customer is not None and sale.customer.customer_name != 'N/A':
                 customer_entry = common_data.copy()
                 customer_entry.update({
                     'customer_id': sale.customer.id,
