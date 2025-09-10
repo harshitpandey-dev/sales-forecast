@@ -173,7 +173,7 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
-    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'DEFAULT_PAGINATION_CLASS': 'api.pagination.CustomPageNumberPagination',
     'PAGE_SIZE': 100
 }
 
@@ -189,9 +189,17 @@ SIMPLE_JWT = {
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "https://forecasting.pankajsteel.in",
 ]
 
 CORS_ALLOW_CREDENTIALS = True
+
+# HTTPS/Security settings for production
+if not DEBUG:
+    # Configure HTTPS detection for reverse proxy
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    USE_TLS = True
+    SECURE_SSL_REDIRECT = False  # Let nginx handle redirects
 
 # Custom user model
 AUTH_USER_MODEL = 'api.User'

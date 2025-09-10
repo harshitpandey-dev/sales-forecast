@@ -159,7 +159,16 @@ class DataHistoryService {
 
     while (nextUrl) {
       try {
-        const response: any = await apiUtils.get<PaginatedResponse<T>>(nextUrl);
+        // Handle pagination URLs that already include /api prefix
+        let urlToFetch = nextUrl;
+        if (nextUrl.startsWith("/api/")) {
+          // Remove the /api prefix since apiUtils.get will add it back
+          urlToFetch = nextUrl.substring(4);
+        }
+
+        const response: any = await apiUtils.get<PaginatedResponse<T>>(
+          urlToFetch
+        );
         const data: any = response.data || response;
 
         if (data.results && Array.isArray(data.results)) {
