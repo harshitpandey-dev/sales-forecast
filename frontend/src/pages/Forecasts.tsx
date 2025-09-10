@@ -436,8 +436,11 @@ export default function ForecastsPage() {
     try {
       setIsGenerating(true);
 
+      const currentMonth = new Date().toISOString().substring(0, 7) + "-01";
+
       const result = await forecastService.generateForecasts({
         months_to_forecast: 3,
+        run_month: currentMonth,
       });
 
       if (result.success) {
@@ -445,7 +448,7 @@ export default function ForecastsPage() {
           title: "Success",
           message: `Successfully generated ${
             result.total_forecasts_created || 0
-          } forecasts!`,
+          } forecasts for the next 3 months!`,
           color: "green",
           icon: <IconTrendingUp size={16} />,
         });

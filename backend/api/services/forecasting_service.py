@@ -64,14 +64,20 @@ class ForecastingService:
         All historical data is converted to kg based on item unit conversion ratios
         All forecasts are generated in kg for consistency
         
+        IMPORTANT: Forecasts are generated for the NEXT N months starting from run_month,
+        regardless of when the last historical data was recorded. For example:
+        - If run_month is September 2025, and months_to_forecast=3
+        - Forecasts will be generated for September, October, and November 2025
+        - This is independent of whether historical data exists for July, August, or any other month
+        
         Item forecasts include ALL data (even where customer/invoice is null)
         Customer forecasts only include data with valid customer associations
         
         Forecasts are always appended (no deletion of existing forecasts)
         
         Args:
-            months_to_forecast (int): Number of months to forecast ahead
-            run_month (date): Month to use as generation month (defaults to current month)
+            months_to_forecast (int): Number of months to forecast ahead (default: 3)
+            run_month (date): Month to start forecasting from (defaults to current month)
         
         Returns:
             dict: Results summary with counts and statistics
@@ -381,14 +387,16 @@ class ForecastingService:
         qty_model = LinearRegression()
         qty_model.fit(X, y_qty)
         
-        # Generate forecasts
+        # Generate forecasts starting from current month (generation_month)
         forecasts = []
         last_time_index = len(data_sorted) - 1
-        last_month = data_sorted['month_year'].iloc[-1]
         
-        for i in range(1, months_to_forecast + 1):
-            future_time_index = last_time_index + i
-            future_month = last_month + i
+        # Convert generation_month to pandas Period for month arithmetic
+        current_month = pd.Period(generation_month, freq='M')
+        
+        for i in range(months_to_forecast):
+            future_time_index = last_time_index + i + 1
+            future_month = current_month + i
             
             # Predict quantity
             predicted_qty = qty_model.predict([[future_time_index]])[0]
@@ -429,12 +437,14 @@ class ForecastingService:
         # Calculate average quantity in kg and round to integer
         avg_qty = int(round(data['qty_kg'].mean()))
         
-        # Generate forecasts
+        # Generate forecasts starting from current month (generation_month)
         forecasts = []
-        last_month = data['month_year'].max()
         
-        for i in range(1, months_to_forecast + 1):
-            future_month = last_month + i
+        # Convert generation_month to pandas Period for month arithmetic
+        current_month = pd.Period(generation_month, freq='M')
+        
+        for i in range(months_to_forecast):
+            future_month = current_month + i
             
             forecasts.append({
                 'item_id': item_id,
@@ -471,14 +481,16 @@ class ForecastingService:
         qty_model = LinearRegression()
         qty_model.fit(X, y_qty)
         
-        # Generate forecasts
+        # Generate forecasts starting from current month (generation_month)
         forecasts = []
         last_time_index = len(data_sorted) - 1
-        last_month = data_sorted['month_year'].iloc[-1]
         
-        for i in range(1, months_to_forecast + 1):
-            future_time_index = last_time_index + i
-            future_month = last_month + i
+        # Convert generation_month to pandas Period for month arithmetic
+        current_month = pd.Period(generation_month, freq='M')
+        
+        for i in range(months_to_forecast):
+            future_time_index = last_time_index + i + 1
+            future_month = current_month + i
             
             # Predict quantity
             predicted_qty = qty_model.predict([[future_time_index]])[0]
@@ -504,12 +516,14 @@ class ForecastingService:
         # Calculate average quantity in kg and round to integer
         avg_qty = int(round(data['qty_kg'].mean()))
         
-        # Generate forecasts
+        # Generate forecasts starting from current month (generation_month)
         forecasts = []
-        last_month = data['month_year'].max()
         
-        for i in range(1, months_to_forecast + 1):
-            future_month = last_month + i
+        # Convert generation_month to pandas Period for month arithmetic
+        current_month = pd.Period(generation_month, freq='M')
+        
+        for i in range(months_to_forecast):
+            future_month = current_month + i
             
             forecasts.append({
                 'item_id': item_id,

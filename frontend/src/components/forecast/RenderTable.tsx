@@ -31,7 +31,7 @@ const formatDate = (date: Date) => {
     "Nov",
     "Dec",
   ];
-  const month = months[date.getMonth()];
+  const month = months[date.getMonth() - 1];
   const year = date.getFullYear().toString().slice(-2);
   return `${month}-${year}`;
 };
