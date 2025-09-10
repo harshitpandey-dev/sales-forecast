@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
 import {
-  Container,
   Grid,
   Card,
   Title,
@@ -12,7 +11,6 @@ import {
   Box,
   LoadingOverlay,
   Tabs,
-  Alert,
 } from "@mantine/core";
 import {
   IconBolt,
@@ -38,14 +36,15 @@ import {
   Line,
 } from "recharts";
 import { notifications } from "@mantine/notifications";
-import { forecastService } from "../services";
+import { dataHistoryService, forecastService } from "../services";
 import { RenderTable } from "../components/forecast/RenderTable";
 import type {
-  ForecastResult,
+  ItemForecast,
+  CustomerForecast,
   ItemForecastAnalytics,
   CustomerForecastAnalytics,
-  HistoricalSales,
 } from "../services/forecast.service";
+import { HistoricalSalesRecord } from "../services/dataHistory.service";
 
 const COLORS = [
   "#8b5cf6",
@@ -59,15 +58,17 @@ const COLORS = [
 ];
 
 export default function ForecastsPage() {
-  // State management
   const [isGenerating, setIsGenerating] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("analytics");
 
-  // Data state
-  const [forecasts, setForecasts] = useState<ForecastResult[]>([]);
-  const [historicalSales, setHistoricalSales] = useState<HistoricalSales[]>([]);
+  const [itemForecasts, setItemForecasts] = useState<ItemForecast[]>([]);
+  const [customerForecasts, setCustomerForecasts] = useState<
+    CustomerForecast[]
+  >([]);
+  const [historicalSales, setHistoricalSales] = useState<
+    HistoricalSalesRecord[]
+  >([]);
   const [itemAnalytics, setItemAnalytics] = useState<ItemForecastAnalytics[]>(
     []
   );
@@ -81,7 +82,6 @@ export default function ForecastsPage() {
     value: string;
   }>({ type: "item", value: "" });
 
-  // State for customer forecasts tab - select item to view customer requirements
   const [
     selectedItemForCustomerRequirements,
     setSelectedItemForCustomerRequirements,
@@ -89,11 +89,16 @@ export default function ForecastsPage() {
 
   // Get unique items and customers for filters
   const uniqueItems = Array.from(
-    new Set(forecasts.filter((f) => f?.item_name).map((f) => f.item_name))
+    new Set([
+      ...itemForecasts.filter((f) => f?.item_name).map((f) => f.item_name),
+      ...customerForecasts.filter((f) => f?.item_name).map((f) => f.item_name),
+    ])
   ).sort();
   const uniqueCustomers = Array.from(
     new Set(
-      forecasts.filter((f) => f?.customer_name).map((f) => f.customer_name)
+      customerForecasts
+        .filter((f) => f?.customer_name)
+        .map((f) => f.customer_name)
     )
   ).sort();
 
@@ -113,14 +118,45 @@ export default function ForecastsPage() {
     }));
 
   // Handle cell edit for forecast data - currently disabled as per new requirements
-  const handleCellEdit = async (_row: any, _field: string, _value: number) => {
+  const handleCellEdit = async (row: any, field: string, value: number) => {
     try {
-      // Editing is currently disabled for the new structure
+      // Only handle editing for forecast fields
+      if (!field.startsWith("forecast_")) {
+        return;
+      }
+
+      // Extract month from field name (format: forecast_2024-01)
+      const month = field.replace("forecast_", "");
+      const itemName = row.name || row.item_name;
+
+      // Find the corresponding ItemForecast record
+      const itemForecast = itemForecasts.find(
+        (forecast) =>
+          forecast.item_name === itemName &&
+          forecast.forecast_month.substring(0, 7) === month
+      );
+
+      if (!itemForecast) {
+        notifications.show({
+          title: "Update Failed",
+          message: "Could not find the forecast record to update",
+          color: "red",
+        });
+        return;
+      }
+
+      // Update the forecast using the service
+      await forecastService.updateItemForecast(itemForecast.id, {
+        edited_quantity: value,
+      });
+
+      // Refresh the data to show the update
+      await refreshForecasts();
+
       notifications.show({
-        title: "Editing Disabled",
-        message:
-          "Direct editing is currently disabled. Please regenerate forecasts for updates.",
-        color: "orange",
+        title: "Forecast Updated",
+        message: `Updated forecast for ${itemName} in ${month}`,
+        color: "green",
       });
     } catch (error: any) {
       console.error("Error updating forecast:", error);
@@ -152,8 +188,8 @@ export default function ForecastsPage() {
       itemData[record.item][month] += record.qty;
     });
 
-    // Process forecast data (aggregated across all customers)
-    forecasts.forEach((forecast) => {
+    // Process item forecast data
+    itemForecasts.forEach((forecast) => {
       if (!forecast?.item_name || !forecast?.forecast_month) return;
 
       const item = forecast.item_name;
@@ -164,6 +200,7 @@ export default function ForecastsPage() {
           name: item,
           unit: "Pieces",
           total_forecast: 0,
+          id: forecast.id, // Add ID for editing
         };
       }
 
@@ -171,12 +208,12 @@ export default function ForecastsPage() {
         itemData[item][`forecast_${month}`] = 0;
       }
 
-      itemData[item][`forecast_${month}`] += forecast.final_quantity || 0;
+      itemData[item][`forecast_${month}`] = forecast.final_quantity || 0;
       itemData[item].total_forecast += forecast.final_quantity || 0;
     });
 
     return Object.values(itemData);
-  }, [salesData, forecasts]);
+  }, [salesData, itemForecasts]);
 
   // Process data for customer table - shows item requirements for each customer
   const customerTableData = useMemo(() => {
@@ -205,8 +242,8 @@ export default function ForecastsPage() {
       customerData[record.customer_name][month] += record.qty;
     });
 
-    // Process forecast data (filtered by selected item)
-    forecasts.forEach((forecast) => {
+    // Process customer forecast data (filtered by selected item)
+    customerForecasts.forEach((forecast) => {
       if (!forecast?.customer_name || !forecast?.forecast_month) return;
 
       // Apply item filter to forecasts
@@ -236,7 +273,7 @@ export default function ForecastsPage() {
     });
 
     return Object.values(customerData);
-  }, [salesData, forecasts, selectedItemForCustomerRequirements]);
+  }, [salesData, customerForecasts, selectedItemForCustomerRequirements]);
 
   // Component for Items Forecast Table
   const ItemsForecastTable = () => {
@@ -244,12 +281,12 @@ export default function ForecastsPage() {
       <div style={{ height: "600px" }}>
         <Stack gap="xl">
           <Title order={3} c="dark">
-            Items Forecast - Total Item Forecasts
+            Items Forecast
           </Title>
           <RenderTable
             data={itemTableData}
             isItemTable={true}
-            isEditable={false}
+            isEditable={true}
             onCellEdit={handleCellEdit}
           />
         </Stack>
@@ -263,7 +300,7 @@ export default function ForecastsPage() {
         <Stack gap="xl">
           <Group>
             <Title order={3} c="dark">
-              Customer Forecasts - Item Requirements by Customer
+              Customer Forecasts
             </Title>
 
             <Select
@@ -300,36 +337,50 @@ export default function ForecastsPage() {
 
   // Update analytics when forecasts change
   useEffect(() => {
-    if (forecasts.length > 0) {
-      setItemAnalytics(forecastService.processItemAnalytics(forecasts));
-      setCustomerAnalytics(forecastService.processCustomerAnalytics(forecasts));
+    if (itemForecasts.length > 0) {
+      // Convert itemForecasts to the legacy format for analytics processing
+      const itemForecastsLegacy = itemForecasts.map((forecast) => ({
+        ...forecast,
+        customer_name: "All Customers", // For item-level analytics
+      }));
+      setItemAnalytics(
+        forecastService.processItemAnalytics(itemForecastsLegacy)
+      );
     }
-  }, [forecasts]);
+
+    if (customerForecasts.length > 0) {
+      setCustomerAnalytics(
+        forecastService.processCustomerAnalytics(customerForecasts)
+      );
+    }
+  }, [itemForecasts, customerForecasts]);
 
   const loadData = async () => {
     try {
       setLoading(true);
-      setError(null);
 
       // Load all data in parallel
-      const [forecastResults, salesData] = await Promise.all([
-        forecastService.getForecastResults(),
-        forecastService.getHistoricalSales(),
-      ]);
+      const [itemForecastResults, customerForecastResults, salesData] =
+        await Promise.all([
+          forecastService.getItemForecastResults(),
+          forecastService.getCustomerForecastResults(),
+          dataHistoryService.getHistoricalSales(),
+        ]);
 
-      // Set the data directly since the service now handles pagination
-      setForecasts(forecastResults || []);
+      // Set the data
+      setItemForecasts(itemForecastResults || []);
+      setCustomerForecasts(customerForecastResults || []);
       setHistoricalSales(salesData || []);
 
       // Set default filter to first item if available
-      if (forecastResults && forecastResults.length > 0) {
-        const firstItem = forecastResults[0].item_name;
+      if (itemForecastResults && itemForecastResults.length > 0) {
+        const firstItem = itemForecastResults[0].item_name;
         setSelectedFilter({ type: "item", value: firstItem });
       }
     } catch (err: any) {
       console.error("Error loading data:", err);
-      setError(err.message || "Failed to load data");
-      setForecasts([]);
+      setItemForecasts([]);
+      setCustomerForecasts([]);
       setHistoricalSales([]);
     } finally {
       setLoading(false);
@@ -339,8 +390,12 @@ export default function ForecastsPage() {
   // Efficient update function that doesn't show loading overlay
   const refreshForecasts = async () => {
     try {
-      const forecastResults = await forecastService.getForecastResults();
-      setForecasts(forecastResults || []);
+      const [itemForecastResults, customerForecastResults] = await Promise.all([
+        forecastService.getItemForecastResults(),
+        forecastService.getCustomerForecastResults(),
+      ]);
+      setItemForecasts(itemForecastResults || []);
+      setCustomerForecasts(customerForecastResults || []);
     } catch (err: any) {
       console.error("Error refreshing forecasts:", err);
       // Don't show error for background refresh
@@ -350,7 +405,6 @@ export default function ForecastsPage() {
   const generateForecasts = async () => {
     try {
       setIsGenerating(true);
-      setError(null);
 
       const result = await forecastService.generateForecasts({
         months_to_forecast: 3,
@@ -374,7 +428,6 @@ export default function ForecastsPage() {
     } catch (err: any) {
       console.error("Error generating forecasts:", err);
       const errorMessage = err.message || "Failed to generate forecasts";
-      setError(errorMessage);
       notifications.show({
         title: "Error",
         message: errorMessage,
@@ -579,10 +632,10 @@ export default function ForecastsPage() {
 
     // Get trend data based on current filter
     const trendData =
-      historicalSales.length > 0 && forecasts.length > 0
+      historicalSales.length > 0 && customerForecasts.length > 0
         ? forecastService.processHistoricalVsForecastData(
             historicalSales,
-            forecasts,
+            customerForecasts,
             filterItem,
             filterCustomer
           )
@@ -638,7 +691,7 @@ export default function ForecastsPage() {
             </Group>
           </Group>
           <Text c="dimmed" ta="center" py="xl">
-            {historicalSales.length === 0 || forecasts.length === 0
+            {historicalSales.length === 0 || customerForecasts.length === 0
               ? "No historical sales or forecast data available"
               : "No data available for the selected filter"}
           </Text>
@@ -921,23 +974,7 @@ export default function ForecastsPage() {
         </Tabs>
       </Box>
 
-      {/* Content Area */}
       <Box style={{ flex: 1, overflowY: "auto", padding: "1.5rem" }}>
-        {/* {error && (
-          <Alert
-            variant="light"
-            color="red"
-            title="Error"
-            icon={<IconAlertCircle size={16} />}
-            mb="xl"
-            onClose={() => setError(null)}
-            withCloseButton
-          >
-            {error}
-          </Alert>
-        )} */}
-
-        {/* Tab Content */}
         {activeTab === "analytics" && renderAnalytics()}
         {activeTab === "item-forecasts" && <ItemsForecastTable />}
         {activeTab === "customer-forecasts" && <CustomerForecastTable />}

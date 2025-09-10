@@ -198,10 +198,6 @@ class GenerateForecastView(APIView):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-# NOTE: Old ForecastResult views have been replaced with ItemForecastView and CustomerForecastView
-# These provide separate endpoints for item-level and customer-level forecasts
-
-
 class ItemForecastView(generics.ListAPIView):
     """Get item forecasts for the user's company"""
     serializer_class = ItemForecastSerializer
@@ -259,28 +255,46 @@ class ItemForecastUpdateView(generics.RetrieveUpdateAPIView):
         return ItemForecast.objects.filter(company=self.request.user.company)
 
     def update(self, request, *args, **kwargs):
-        partial = kwargs.pop('partial', False)
-        instance = self.get_object()
-        
-        # Only allow updating edit fields
-        allowed_fields = ['edited_quantity', 'edited_value']
-        update_data = {k: v for k, v in request.data.items() if k in allowed_fields}
-        
-        # Ensure edited_quantity is an integer if provided
-        if 'edited_quantity' in update_data and update_data['edited_quantity'] is not None:
-            try:
-                update_data['edited_quantity'] = int(round(float(update_data['edited_quantity'])))
-            except (ValueError, TypeError):
+        try:
+            forecast_service = ForecastingService(request.user.company)
+            forecast_id = kwargs.get('pk')
+            edited_quantity = request.data.get('edited_quantity')
+            
+            if edited_quantity is None:
                 return Response(
-                    {"error": "edited_quantity must be a valid integer"}, 
+                    {'error': 'edited_quantity is required'}, 
                     status=status.HTTP_400_BAD_REQUEST
                 )
-        
-        serializer = self.get_serializer(instance, data=update_data, partial=partial)
-        serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
-        
-        return Response(serializer.data)
+                
+            try:
+                edited_quantity = int(round(float(edited_quantity)))
+            except (ValueError, TypeError):
+                return Response(
+                    {'error': 'edited_quantity must be a valid integer'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            result = forecast_service.update_item_forecast(
+                forecast_id, edited_quantity, request.user
+            )
+            
+            if result['success']:
+                # Return updated forecast data
+                instance = self.get_object()
+                serializer = self.get_serializer(instance)
+                return Response(serializer.data)
+            else:
+                return Response(
+                    {'error': result['message']}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+        except Exception as e:
+            logger.error(f"Error updating item forecast: {e}")
+            return Response(
+                {'error': 'Failed to update forecast'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 class CustomerForecastView(generics.ListAPIView):
@@ -339,90 +353,57 @@ class CustomerForecastView(generics.ListAPIView):
         
         return queryset
 
-
-class CustomerForecastUpdateView(generics.RetrieveUpdateAPIView):
-    """Update specific customer forecast result"""
-    serializer_class = CustomerForecastSerializer
-    permission_classes = [permissions.IsAuthenticated]
-
-    def get_queryset(self):
-        return CustomerForecast.objects.filter(company=self.request.user.company)
-
-    def update(self, request, *args, **kwargs):
-        partial = kwargs.pop('partial', False)
-        instance = self.get_object()
-        
-        # Only allow updating edit fields
-        allowed_fields = ['edited_quantity', 'edited_value']
-        update_data = {k: v for k, v in request.data.items() if k in allowed_fields}
-        
-        # Ensure edited_quantity is an integer if provided
-        if 'edited_quantity' in update_data and update_data['edited_quantity'] is not None:
-            try:
-                update_data['edited_quantity'] = int(round(float(update_data['edited_quantity'])))
-            except (ValueError, TypeError):
-                return Response(
-                    {"error": "edited_quantity must be a valid integer"}, 
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-        
-        serializer = self.get_serializer(instance, data=update_data, partial=partial)
-        serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
-        
-        return Response(serializer.data)
-
-
-class ForecastSummaryView(APIView):
-    """Get forecast summary statistics"""
+class HistoricalForecastListView(APIView):
+    """Get list of historical forecast generations"""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         try:
-            forecasting_service = ForecastingService(request.user.company)
+            forecast_service = ForecastingService(request.user.company)
+            historical_list = forecast_service.get_historical_forecast_list()
             
-            # Get optional batch_id filter
-            batch_id = request.query_params.get('batch_id', None)
-            if batch_id:
-                try:
-                    batch_id = uuid.UUID(batch_id)
-                except ValueError:
-                    return Response({
-                        'error': 'Invalid batch_id format'
-                    }, status=status.HTTP_400_BAD_REQUEST)
-            
-            summary = forecasting_service.get_forecast_summary(batch_id)
-            return Response(summary, status=status.HTTP_200_OK)
-            
-        except Exception as e:
-            logger.error(f"Error getting forecast summary: {e}")
             return Response({
-                'error': 'Failed to get forecast summary',
-                'detail': str(e)
+                'success': True,
+                'data': historical_list
+            })
+        except Exception as e:
+            logger.error(f"Error getting historical forecast list: {e}")
+            return Response({
+                'success': False,
+                'message': str(e)
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-@api_view(['GET'])
-@permission_classes([permissions.IsAuthenticated])
-def download_forecasts(request):
-    """Download current forecasts as CSV"""
-    try:
-        # Get both item and customer forecasts for export
-        item_forecasts = ItemForecast.objects.filter(
-            company=request.user.company
-        ).select_related('item').order_by('forecast_month', 'item__item_name')
-        
-        customer_forecasts = CustomerForecast.objects.filter(
-            company=request.user.company
-        ).select_related('item', 'customer').order_by('forecast_month', 'item__item_name')
-        
-        return ExcelService.export_forecasts_to_csv(item_forecasts, customer_forecasts)
-        
-    except Exception as e:
-        logger.error(f"Error exporting forecasts: {e}")
-        return Response({
-            'error': 'Failed to export forecasts'
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+class ForecastByGenerationView(APIView):
+    """Get forecasts by generation batch ID"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, generation_id):
+        try:
+            forecast_service = ForecastingService(request.user.company)
+            forecast_data = forecast_service.get_forecast_by_generation_id(generation_id)
+            
+            if forecast_data['success']:
+                # Serialize the forecast data for API response
+                item_forecasts_serializer = ItemForecastSerializer(forecast_data['item_forecasts'], many=True)
+                customer_forecasts_serializer = CustomerForecastSerializer(forecast_data['customer_forecasts'], many=True)
+                
+                return Response({
+                    'success': True,
+                    'generation_batch_id': generation_id,
+                    'item_forecasts': item_forecasts_serializer.data,
+                    'customer_forecasts': customer_forecasts_serializer.data,
+                    'summary': forecast_data['summary']
+                })
+            else:
+                return Response(forecast_data, status=status.HTTP_404_NOT_FOUND)
+                
+        except Exception as e:
+            logger.error(f"Error getting forecast by generation ID {generation_id}: {e}")
+            return Response({
+                'success': False,
+                'message': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 # Master Data Views

@@ -1,4 +1,5 @@
 import apiUtils from "../utils/api.util";
+import { HistoricalSalesRecord } from "./dataHistory.service";
 
 export interface ItemForecast {
   id: number;
@@ -33,24 +34,6 @@ export interface CustomerForecast {
   updated_at: string;
 }
 
-// Legacy interface - updated to match new quantity-only structure
-export interface ForecastResult {
-  id: number;
-  item_name: string;
-  customer_name: string;
-  forecast_month: string; // Date string in YYYY-MM-DD format
-  predicted_quantity: number;
-  edited_quantity?: number | null;
-  final_quantity: number;
-  is_edited_by_user: boolean;
-  edited_by_username?: string | null;
-  generation_month: string;
-  generation_batch_id: string;
-  history_months_used: number;
-  created_at: string;
-  updated_at: string;
-}
-
 export interface ForecastGenerationRequest {
   months_to_forecast?: number; // Default: 3
   run_month?: string; // Optional date string YYYY-MM-DD, defaults to current month
@@ -66,16 +49,6 @@ export interface ForecastGenerationResponse {
   cold_start_forecasts: number;
   generation_batch_id: string;
   generation_month: string;
-}
-
-export interface ForecastSummary {
-  total_forecasts: number;
-  regression_forecasts: number;
-  cold_start_forecasts: number;
-  edited_forecasts: number;
-  total_predicted_quantity: number;
-  unique_items: number;
-  unique_customers: number;
 }
 
 export interface ForecastFilters {
@@ -101,24 +74,6 @@ export interface HistoricalSalesFilters {
   end_date?: string;
 }
 
-export interface HistoricalSales {
-  id: number;
-  date: string;
-  inv_no?: string | null;
-  item: {
-    item_name: string;
-  };
-  customer: {
-    customer_name: string;
-  };
-  qty: number;
-  unit: string;
-  rate: number;
-  total_value: number;
-  created_at: string;
-}
-
-// Analytics types for aggregated data
 export interface ItemForecastAnalytics {
   item_name: string;
   total_predicted_quantity: number;
@@ -217,200 +172,117 @@ class ForecastService {
   }
 
   /**
-   * Get forecast results with optional filters - combines item and customer forecasts for backward compatibility
+   * Get item forecast results
    */
-  async getForecastResults(
+  async getItemForecastResults(
     filters?: ForecastFilters
-  ): Promise<ForecastResult[]> {
+  ): Promise<ItemForecast[]> {
     try {
-      // Fetch both item and customer forecasts in parallel
-      const [, customerForecasts] = await Promise.all([
-        this.fetchAllPages<ItemForecast>(
-          "/forecast/items/",
-          filters
-            ? new URLSearchParams(
-                Object.entries(filters)
-                  .filter(([, value]) => value !== undefined && value !== null)
-                  .map(([key, value]) => [key, String(value)])
-              )
-            : undefined
-        ),
-        this.fetchAllPages<CustomerForecast>(
-          "/forecast/customers/",
-          filters
-            ? new URLSearchParams(
-                Object.entries(filters)
-                  .filter(([, value]) => value !== undefined && value !== null)
-                  .map(([key, value]) => [key, String(value)])
-              )
-            : undefined
-        ),
-      ]);
-
-      // Convert customer forecasts to legacy format
-      const combinedResults: ForecastResult[] = customerForecasts.map(
-        (forecast) => ({
-          id: forecast.id,
-          item_name: forecast.item_name,
-          customer_name: forecast.customer_name,
-          forecast_month: forecast.forecast_month,
-          predicted_quantity: forecast.predicted_quantity,
-          edited_quantity: forecast.edited_quantity,
-          final_quantity: forecast.final_quantity,
-          is_edited_by_user: forecast.is_edited_by_user,
-          edited_by_username: forecast.edited_by_username,
-          generation_month: forecast.generation_month,
-          generation_batch_id: forecast.generation_batch_id,
-          history_months_used: forecast.history_months_used,
-          created_at: forecast.created_at,
-          updated_at: forecast.updated_at,
-        })
+      return await this.fetchAllPages<ItemForecast>(
+        "/forecast/items/",
+        filters
+          ? new URLSearchParams(
+              Object.entries(filters)
+                .filter(([, value]) => value !== undefined && value !== null)
+                .map(([key, value]) => [key, String(value)])
+            )
+          : undefined
       );
-
-      return combinedResults;
     } catch (error: any) {
-      console.error("Get forecast results error:", error);
+      console.error("Get item forecast results error:", error);
       const errorMessage =
         error.response?.data?.message ||
         error.response?.data?.error ||
-        "Failed to fetch forecast results.";
+        "Failed to fetch item forecast results.";
       throw new Error(errorMessage);
     }
   }
 
   /**
-   * Get forecast summary statistics
+   * Get customer forecast results
    */
-  async getForecastSummary(batchId?: string): Promise<ForecastSummary> {
-    try {
-      const params = new URLSearchParams();
-      if (batchId) {
-        params.append("batch_id", batchId);
-      }
-
-      const url = `/forecast/summary/${
-        params.toString() ? `?${params.toString()}` : ""
-      }`;
-      const response = await apiUtils.get<ForecastSummary>(url);
-      const data = response.data || (response as any);
-
-      // Validate response structure
-      if (typeof data !== "object" || data === null) {
-        throw new Error("Invalid summary response format");
-      }
-
-      return data;
-    } catch (error: any) {
-      console.error("Get forecast summary error:", error);
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        error.message ||
-        "Failed to fetch forecast summary.";
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Get item forecasts
-   */
-  async getItemForecasts(
+  async getCustomerForecastResults(
     filters?: ForecastFilters
-  ): Promise<PaginatedResponse<ItemForecast>> {
+  ): Promise<CustomerForecast[]> {
     try {
-      const params = new URLSearchParams();
-
-      if (filters) {
-        if (filters.item_name) params.append("item", filters.item_name);
-        if (filters.forecast_month)
-          params.append("month", filters.forecast_month);
-        if (filters.generation_month)
-          params.append("generation_month", filters.generation_month);
-        if (filters.batch_id) params.append("batch_id", filters.batch_id);
-        if (filters.edit_status)
-          params.append(
-            "is_edited",
-            filters.edit_status === "edited" ? "true" : "false"
-          );
-      }
-
-      const url = `/forecast/items/${
-        params.toString() ? `?${params.toString()}` : ""
-      }`;
-      const response = await apiUtils.get<PaginatedResponse<ItemForecast>>(url);
-      const data = response.data || (response as any);
-
-      if (!data || !Array.isArray(data.results)) {
-        throw new Error("Invalid item forecasts response format");
-      }
-
-      return data;
-    } catch (error: any) {
-      console.error("Get item forecasts error:", error);
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        error.message ||
-        "Failed to fetch item forecasts.";
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Get customer forecasts
-   */
-  async getCustomerForecasts(
-    filters?: ForecastFilters
-  ): Promise<PaginatedResponse<CustomerForecast>> {
-    try {
-      const params = new URLSearchParams();
-
-      if (filters) {
-        if (filters.item_name) params.append("item", filters.item_name);
-        if (filters.customer_name)
-          params.append("customer", filters.customer_name);
-        if (filters.forecast_month)
-          params.append("month", filters.forecast_month);
-        if (filters.generation_month)
-          params.append("generation_month", filters.generation_month);
-        if (filters.batch_id) params.append("batch_id", filters.batch_id);
-        if (filters.edit_status)
-          params.append(
-            "is_edited",
-            filters.edit_status === "edited" ? "true" : "false"
-          );
-      }
-
-      const url = `/forecast/customers/${
-        params.toString() ? `?${params.toString()}` : ""
-      }`;
-      const response = await apiUtils.get<PaginatedResponse<CustomerForecast>>(
-        url
+      return await this.fetchAllPages<CustomerForecast>(
+        "/forecast/customers/",
+        filters
+          ? new URLSearchParams(
+              Object.entries(filters)
+                .filter(([, value]) => value !== undefined && value !== null)
+                .map(([key, value]) => [key, String(value)])
+            )
+          : undefined
       );
-      const data = response.data || (response as any);
-
-      if (!data || !Array.isArray(data.results)) {
-        throw new Error("Invalid customer forecasts response format");
-      }
-
-      return data;
     } catch (error: any) {
-      console.error("Get customer forecasts error:", error);
+      console.error("Get customer forecast results error:", error);
       const errorMessage =
         error.response?.data?.message ||
         error.response?.data?.error ||
-        error.message ||
-        "Failed to fetch customer forecasts.";
+        "Failed to fetch customer forecast results.";
       throw new Error(errorMessage);
     }
   }
 
   /**
-   * Update item forecast result (edit quantity/value)
+   * Get historical forecast list
+   */
+  async getHistoricalForecastList(): Promise<any[]> {
+    try {
+      const response = await apiUtils.get("/forecast/history/");
+      const data = response.data || response;
+
+      if (data.success) {
+        return data.data;
+      } else {
+        throw new Error(data.message || "Failed to fetch historical forecasts");
+      }
+    } catch (error: any) {
+      console.error("Get historical forecast list error:", error);
+      const errorMessage =
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        error.message ||
+        "Failed to fetch historical forecast list.";
+      throw new Error(errorMessage);
+    }
+  }
+
+  /**
+   * Get forecasts by generation ID
+   */
+  async getForecastsByGenerationId(generationId: string): Promise<any> {
+    try {
+      const response = await apiUtils.get(
+        `/forecast/generation/${generationId}/`
+      );
+      const data = response.data || response;
+
+      if (data.success) {
+        return data;
+      } else {
+        throw new Error(
+          data.message || "Failed to fetch forecasts by generation ID"
+        );
+      }
+    } catch (error: any) {
+      console.error("Get forecasts by generation ID error:", error);
+      const errorMessage =
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        error.message ||
+        "Failed to fetch forecasts by generation ID.";
+      throw new Error(errorMessage);
+    }
+  }
+
+  /**
+   * Update item forecast result (edit quantity only)
    */
   async updateItemForecast(
     id: number,
-    updates: { edited_quantity?: number; edited_value?: number }
+    updates: { edited_quantity: number }
   ): Promise<ItemForecast> {
     try {
       if (!id || id <= 0) {
@@ -444,184 +316,9 @@ class ForecastService {
   }
 
   /**
-   * Update customer forecast result (edit quantity/value)
-   */
-  async updateCustomerForecast(
-    id: number,
-    updates: { edited_quantity?: number; edited_value?: number }
-  ): Promise<CustomerForecast> {
-    try {
-      if (!id || id <= 0) {
-        throw new Error("Invalid customer forecast ID");
-      }
-
-      if (!updates || Object.keys(updates).length === 0) {
-        throw new Error("No updates provided");
-      }
-
-      const response = await apiUtils.patch<CustomerForecast>(
-        `/forecast/customers/${id}/`,
-        updates
-      );
-      const result = response.data || (response as any);
-
-      if (!result || !result.id) {
-        throw new Error("Invalid update response format");
-      }
-
-      return result;
-    } catch (error: any) {
-      console.error("Update customer forecast error:", error);
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        error.message ||
-        "Failed to update customer forecast.";
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Update forecast result (edit quantity/value)
-   */
-  async updateForecastResult(
-    id: number,
-    updates: { edited_quantity?: number; edited_value?: number }
-  ): Promise<ForecastResult> {
-    try {
-      // Validate input
-      if (!id || id <= 0) {
-        throw new Error("Invalid forecast ID");
-      }
-
-      if (
-        !updates ||
-        (updates.edited_quantity === undefined &&
-          updates.edited_value === undefined)
-      ) {
-        throw new Error(
-          "At least one field (edited_quantity or edited_value) must be provided"
-        );
-      }
-
-      // Validate numeric values
-      if (
-        updates.edited_quantity !== undefined &&
-        (isNaN(updates.edited_quantity) || updates.edited_quantity < 0)
-      ) {
-        throw new Error("Edited quantity must be a valid non-negative number");
-      }
-
-      if (
-        updates.edited_value !== undefined &&
-        (isNaN(updates.edited_value) || updates.edited_value < 0)
-      ) {
-        throw new Error("Edited value must be a valid non-negative number");
-      }
-
-      const response = await apiUtils.patch<ForecastResult>(
-        `/forecast/results/${id}/`,
-        updates
-      );
-      const data = response.data || (response as any);
-
-      // Validate response structure
-      if (!data || !data.id) {
-        throw new Error("Invalid update response format");
-      }
-
-      return data;
-    } catch (error: any) {
-      console.error("Update forecast result error:", error);
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        error.message ||
-        "Failed to update forecast result.";
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Get historical sales data with optional filters - fetches all pages
-   */
-  async getHistoricalSales(
-    filters?: HistoricalSalesFilters
-  ): Promise<HistoricalSales[]> {
-    try {
-      const params = new URLSearchParams();
-      if (filters) {
-        Object.entries(filters).forEach(([key, value]) => {
-          if (value !== undefined && value !== null) {
-            params.append(key, String(value));
-          }
-        });
-      }
-
-      return await this.fetchAllPages<HistoricalSales>(
-        "/historical-sales/",
-        params
-      );
-    } catch (error: any) {
-      console.error("Get historical sales error:", error);
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        "Failed to fetch historical sales.";
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
-   * Export forecasts as CSV
-   */
-  async exportForecasts(): Promise<Blob> {
-    try {
-      const response = await apiUtils.get("/forecast/download/", {
-        responseType: "blob",
-      });
-      const blob = response.data || (response as any);
-
-      // Validate blob response
-      if (!(blob instanceof Blob)) {
-        throw new Error("Invalid export response format");
-      }
-
-      // Check if blob is empty
-      if (blob.size === 0) {
-        throw new Error("Export file is empty");
-      }
-
-      return blob;
-    } catch (error: any) {
-      console.error("Export forecasts error:", error);
-
-      // Handle blob error responses
-      if (error.response && error.response.data instanceof Blob) {
-        try {
-          const text = await error.response.data.text();
-          const errorData = JSON.parse(text);
-          throw new Error(
-            errorData.error || errorData.message || "Export failed"
-          );
-        } catch (parseError) {
-          throw new Error("Failed to export forecasts - server error");
-        }
-      }
-
-      const errorMessage =
-        error.response?.data?.message ||
-        error.response?.data?.error ||
-        error.message ||
-        "Failed to export forecasts.";
-      throw new Error(errorMessage);
-    }
-  }
-
-  /**
    * Process forecast results for analytics
    */
-  processItemAnalytics(forecasts: ForecastResult[]): ItemForecastAnalytics[] {
+  processItemAnalytics(forecasts: CustomerForecast[]): ItemForecastAnalytics[] {
     try {
       if (!Array.isArray(forecasts) || forecasts.length === 0) {
         return [];
@@ -670,7 +367,7 @@ class ForecastService {
    * Process forecast results for customer analytics
    */
   processCustomerAnalytics(
-    forecasts: ForecastResult[]
+    forecasts: CustomerForecast[]
   ): CustomerForecastAnalytics[] {
     try {
       if (!Array.isArray(forecasts) || forecasts.length === 0) {
@@ -720,8 +417,8 @@ class ForecastService {
    * Combine historical and forecast data for trend analysis
    */
   processHistoricalVsForecastData(
-    historicalSales: HistoricalSales[],
-    forecasts: ForecastResult[],
+    historicalSales: HistoricalSalesRecord[],
+    forecasts: CustomerForecast[],
     filterItem?: string,
     filterCustomer?: string
   ): HistoricalVsForecastData[] {

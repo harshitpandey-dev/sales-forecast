@@ -166,8 +166,8 @@ class ForecastingService:
                 'original_qty': float(sale.qty),
                 'original_unit': sale.unit,
                 'qty_kg': qty_in_kg,  # All quantities converted to kg
-                'rate': float(sale.rate),
-                'total_value': float(sale.total_value)
+                'rate': float(sale.rate) if sale.rate is not None else 0.0,
+                'total_value': float(sale.total_value) if sale.total_value is not None else 0.0
             }
             
             # Add to all_data (for item forecasts) - includes data with null customers
@@ -590,83 +590,213 @@ class ForecastingService:
         except Exception as e:
             logger.error(f"Error saving customer forecast result: {e}")
     
-    def get_forecast_summary(self, generation_batch_id=None):
+    def get_item_forecast_results(self, generation_batch_id=None, filters=None):
         """
-        Get summary statistics for both item and customer forecasts
+        Get item forecast results
         
         Args:
             generation_batch_id (UUID): Optional batch ID to filter by
+            filters (dict): Optional filters (item_id, forecast_month, etc.)
             
         Returns:
-            dict: Summary statistics
+            QuerySet: ItemForecast objects
         """
-        # Get item forecasts
-        item_queryset = ItemForecast.objects.filter(company=self.company)
+        queryset = ItemForecast.objects.filter(company=self.company).select_related('item')
+        
         if generation_batch_id:
-            item_queryset = item_queryset.filter(generation_batch_id=generation_batch_id)
+            queryset = queryset.filter(generation_batch_id=generation_batch_id)
+            
+        if filters:
+            if 'item_id' in filters:
+                queryset = queryset.filter(item_id=filters['item_id'])
+            if 'forecast_month' in filters:
+                queryset = queryset.filter(forecast_month=filters['forecast_month'])
+            if 'generation_month' in filters:
+                queryset = queryset.filter(generation_month=filters['generation_month'])
         
-        # Get customer forecasts
-        customer_queryset = CustomerForecast.objects.filter(company=self.company)
-        if generation_batch_id:
-            customer_queryset = customer_queryset.filter(generation_batch_id=generation_batch_id)
-        
-        # Item forecast statistics
-        total_item_forecasts = item_queryset.count()
-        item_cold_start_forecasts = item_queryset.filter(history_months_used__lt=self.min_months_for_regression).count()
-        item_regression_forecasts = total_item_forecasts - item_cold_start_forecasts
-        item_edited_forecasts = item_queryset.filter(is_edited_by_user=True).count()
-        
-        item_predicted_quantity = item_queryset.aggregate(Sum('predicted_quantity'))['predicted_quantity__sum'] or 0
+        return queryset.order_by('item__item_name', 'forecast_month')
 
+    def get_customer_forecast_results(self, generation_batch_id=None, filters=None):
+        """
+        Get customer forecast results
         
-        # Customer forecast statistics
-        total_customer_forecasts = customer_queryset.count()
-        customer_cold_start_forecasts = customer_queryset.filter(history_months_used__lt=self.min_months_for_regression).count()
-        customer_regression_forecasts = total_customer_forecasts - customer_cold_start_forecasts
-        customer_edited_forecasts = customer_queryset.filter(is_edited_by_user=True).count()
+        Args:
+            generation_batch_id (UUID): Optional batch ID to filter by
+            filters (dict): Optional filters (item_id, customer_id, forecast_month, etc.)
+            
+        Returns:
+            QuerySet: CustomerForecast objects
+        """
+        queryset = CustomerForecast.objects.filter(company=self.company).select_related('item', 'customer')
         
-        customer_predicted_quantity = customer_queryset.aggregate(Sum('predicted_quantity'))['predicted_quantity__sum'] or 0
+        if generation_batch_id:
+            queryset = queryset.filter(generation_batch_id=generation_batch_id)
+            
+        if filters:
+            if 'item_id' in filters:
+                queryset = queryset.filter(item_id=filters['item_id'])
+            if 'customer_id' in filters:
+                queryset = queryset.filter(customer_id=filters['customer_id'])
+            if 'forecast_month' in filters:
+                queryset = queryset.filter(forecast_month=filters['forecast_month'])
+            if 'generation_month' in filters:
+                queryset = queryset.filter(generation_month=filters['generation_month'])
         
-        return {
-            'item_forecasts': {
-                'total_forecasts': total_item_forecasts,
-                'regression_forecasts': item_regression_forecasts,
-                'cold_start_forecasts': item_cold_start_forecasts,
-                'edited_forecasts': item_edited_forecasts,
-                'total_predicted_quantity': float(item_predicted_quantity),
-                'unique_items': item_queryset.values('item').distinct().count(),
-            },
-            'customer_forecasts': {
-                'total_forecasts': total_customer_forecasts,
-                'regression_forecasts': customer_regression_forecasts,
-                'cold_start_forecasts': customer_cold_start_forecasts,
-                'edited_forecasts': customer_edited_forecasts,
-                'total_predicted_quantity': float(customer_predicted_quantity),
-                'unique_items': customer_queryset.values('item').distinct().count(),
-                'unique_customers': customer_queryset.values('customer').distinct().count(),
-            },
-            'totals': {
-                'total_forecasts': total_item_forecasts + total_customer_forecasts,
-                'regression_forecasts': item_regression_forecasts + customer_regression_forecasts,
-                'cold_start_forecasts': item_cold_start_forecasts + customer_cold_start_forecasts,
-                'edited_forecasts': item_edited_forecasts + customer_edited_forecasts,
-                'total_predicted_quantity': float(item_predicted_quantity + customer_predicted_quantity),
+        return queryset.order_by('customer__customer_name', 'item__item_name', 'forecast_month')
+
+    def update_item_forecast(self, forecast_id, edited_quantity, user):
+        """
+        Update item forecast with user-edited quantity
+        
+        Args:
+            forecast_id (int): ItemForecast ID to update
+            edited_quantity (int): New quantity value
+            user (User): User making the edit
+            
+        Returns:
+            dict: Update result
+        """
+        try:
+            item_forecast = ItemForecast.objects.get(
+                id=forecast_id, 
+                company=self.company
+            )
+            
+            # Update the forecast
+            item_forecast.edited_quantity = edited_quantity
+            item_forecast.is_edited_by_user = True
+            item_forecast.edited_by = user
+            item_forecast.save()
+            
+            logger.info(f"Updated item forecast {forecast_id} by user {user.username}")
+            
+            return {
+                'success': True,
+                'message': 'Item forecast updated successfully',
+                'forecast_id': forecast_id,
+                'edited_quantity': edited_quantity
             }
-        }
+            
+        except ItemForecast.DoesNotExist:
+            logger.error(f"Item forecast not found: {forecast_id}")
+            return {
+                'success': False,
+                'message': 'Item forecast not found'
+            }
+        except Exception as e:
+            logger.error(f"Error updating item forecast {forecast_id}: {e}")
+            return {
+                'success': False,
+                'message': f'Error updating forecast: {str(e)}'
+            }
 
-    def get_forecast_accuracy_metrics(self):
+    def get_historical_forecast_list(self):
         """
-        Calculate accuracy metrics for existing forecasts against actual sales
-        This would be used for model validation and improvement
+        Get list of historical forecast generations (month and generation_batch_id)
         
         Returns:
-            dict: Accuracy metrics for quantity predictions only
+            list: List of unique forecast generations with metadata
         """
-        # This is a placeholder for future enhancement
-        # Would compare forecasted vs actual quantities for past periods
-        return {
-            'mae_quantity': 0,
-            'mse_quantity': 0,
-            'rmse_quantity': 0,
-            'mape_quantity': 0
-        }
+        try:
+            # Get unique generation months and batch IDs from both tables
+            item_generations = ItemForecast.objects.filter(company=self.company).values(
+                'generation_month', 'generation_batch_id', 'created_at'
+            ).distinct().order_by('-created_at')
+            
+            customer_generations = CustomerForecast.objects.filter(company=self.company).values(
+                'generation_month', 'generation_batch_id', 'created_at'
+            ).distinct().order_by('-created_at')
+            
+            # Combine and deduplicate by generation_batch_id
+            all_generations = {}
+            
+            for gen in item_generations:
+                batch_id = str(gen['generation_batch_id'])
+                if batch_id not in all_generations:
+                    all_generations[batch_id] = {
+                        'generation_batch_id': batch_id,
+                        'generation_month': gen['generation_month'],
+                        'created_at': gen['created_at'],
+                        'has_item_forecasts': True,
+                        'has_customer_forecasts': False
+                    }
+                else:
+                    all_generations[batch_id]['has_item_forecasts'] = True
+            
+            for gen in customer_generations:
+                batch_id = str(gen['generation_batch_id'])
+                if batch_id not in all_generations:
+                    all_generations[batch_id] = {
+                        'generation_batch_id': batch_id,
+                        'generation_month': gen['generation_month'],
+                        'created_at': gen['created_at'],
+                        'has_item_forecasts': False,
+                        'has_customer_forecasts': True
+                    }
+                else:
+                    all_generations[batch_id]['has_customer_forecasts'] = True
+            
+            # Convert to sorted list by created_at (newest first)
+            generations_list = list(all_generations.values())
+            generations_list.sort(key=lambda x: x['created_at'], reverse=True)
+            
+            return generations_list
+            
+        except Exception as e:
+            logger.error(f"Error getting historical forecast list: {e}")
+            return []
+
+    def get_forecast_by_generation_id(self, generation_batch_id):
+        """
+        Get all forecasts (both item and customer) for a specific generation batch ID
+        
+        Args:
+            generation_batch_id (str): Generation batch ID to filter by
+            
+        Returns:
+            dict: Combined forecast data with summary statistics
+        """
+        try:
+            # Get item forecasts
+            item_forecasts = self.get_item_forecast_results(generation_batch_id=generation_batch_id)
+            
+            # Get customer forecasts  
+            customer_forecasts = self.get_customer_forecast_results(generation_batch_id=generation_batch_id)
+            
+            # Calculate summary statistics
+            item_count = item_forecasts.count()
+            customer_count = customer_forecasts.count()
+            
+            item_total_qty = item_forecasts.aggregate(
+                predicted_total=Sum('predicted_quantity'),
+                edited_total=Sum('edited_quantity')
+            )
+            
+            customer_total_qty = customer_forecasts.aggregate(
+                predicted_total=Sum('predicted_quantity'),
+                edited_total=Sum('edited_quantity')
+            )
+            
+            return {
+                'success': True,
+                'generation_batch_id': generation_batch_id,
+                'item_forecasts': item_forecasts,
+                'customer_forecasts': customer_forecasts,
+                'summary': {
+                    'item_forecast_count': item_count,
+                    'customer_forecast_count': customer_count,
+                    'total_forecasts': item_count + customer_count,
+                    'item_predicted_quantity': item_total_qty['predicted_total'] or 0,
+                    'item_edited_quantity': item_total_qty['edited_total'] or 0,
+                    'customer_predicted_quantity': customer_total_qty['predicted_total'] or 0,
+                    'customer_edited_quantity': customer_total_qty['edited_total'] or 0,
+                }
+            }
+            
+        except Exception as e:
+            logger.error(f"Error getting forecast by generation ID {generation_batch_id}: {e}")
+            return {
+                'success': False,
+                'message': f'Error retrieving forecast: {str(e)}',
+                'generation_batch_id': generation_batch_id
+            }

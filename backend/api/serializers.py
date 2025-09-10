@@ -233,40 +233,31 @@ class HistoricalSalesCreateSerializer(serializers.Serializer):
 
         return created_records
 
-
-# ForecastResultSerializer removed - use ItemForecastSerializer and CustomerForecastSerializer instead
-
-
 class ItemForecastSerializer(serializers.ModelSerializer):
     item_name = serializers.CharField(source='item.item_name', read_only=True)
     final_quantity = serializers.SerializerMethodField()
-    final_value = serializers.SerializerMethodField()
     edited_by_username = serializers.CharField(source='edited_by.username', read_only=True)
 
     class Meta:
         model = ItemForecast
         fields = [
             'id', 'item_name', 'forecast_month',
-            'predicted_quantity', 'predicted_value',
-            'edited_quantity', 'edited_value', 'final_quantity', 'final_value',
+            'predicted_quantity', 'edited_quantity', 'final_quantity',
             'is_edited_by_user', 'edited_by_username',
             'generation_month', 'generation_batch_id', 'history_months_used',
-            'rate_reference_date', 'created_at', 'updated_at'
+            'created_at', 'updated_at'
         ]
         read_only_fields = [
-            'predicted_quantity', 'predicted_value', 'generation_month',
-            'generation_batch_id', 'history_months_used', 'rate_reference_date'
+            'predicted_quantity', 'generation_month',
+            'generation_batch_id', 'history_months_used'
         ]
     
     def get_final_quantity(self, obj):
         return obj.final_quantity
-    
-    def get_final_value(self, obj):
-        return obj.final_value
 
     def update(self, instance, validated_data):
         # Only allow updating edit fields
-        allowed_fields = ['edited_quantity', 'edited_value']
+        allowed_fields = ['edited_quantity']
         
         # Check if any editable fields are being updated
         has_edits = any(field in validated_data for field in allowed_fields)
@@ -282,7 +273,6 @@ class CustomerForecastSerializer(serializers.ModelSerializer):
     item_name = serializers.CharField(source='item.item_name', read_only=True)
     customer_name = serializers.SerializerMethodField()
     final_quantity = serializers.SerializerMethodField()
-    final_value = serializers.SerializerMethodField()
     edited_by_username = serializers.CharField(source='edited_by.username', read_only=True)
 
     def get_customer_name(self, obj):
@@ -292,26 +282,22 @@ class CustomerForecastSerializer(serializers.ModelSerializer):
         model = CustomerForecast
         fields = [
             'id', 'item_name', 'customer_name', 'forecast_month',
-            'predicted_quantity', 'predicted_value',
-            'edited_quantity', 'edited_value', 'final_quantity', 'final_value',
+            'predicted_quantity', 'edited_quantity', 'final_quantity',
             'is_edited_by_user', 'edited_by_username',
             'generation_month', 'generation_batch_id', 'history_months_used',
-            'rate_reference_date', 'created_at', 'updated_at'
+            'created_at', 'updated_at'
         ]
         read_only_fields = [
-            'predicted_quantity', 'predicted_value', 'generation_month',
-            'generation_batch_id', 'history_months_used', 'rate_reference_date'
+            'predicted_quantity', 'generation_month',
+            'generation_batch_id', 'history_months_used'
         ]
     
     def get_final_quantity(self, obj):
         return obj.final_quantity
-    
-    def get_final_value(self, obj):
-        return obj.final_value
 
     def update(self, instance, validated_data):
         # Only allow updating edit fields
-        allowed_fields = ['edited_quantity', 'edited_value']
+        allowed_fields = ['edited_quantity']
         
         # Check if any editable fields are being updated
         has_edits = any(field in validated_data for field in allowed_fields)

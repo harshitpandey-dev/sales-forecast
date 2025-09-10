@@ -29,17 +29,11 @@ urlpatterns = [
     
     # Forecasting endpoints
     path('forecast/generate/', views.GenerateForecastView.as_view(), name='generate-forecast'),
-    
-    # New forecast endpoints for ItemForecast and CustomerForecast
     path('forecast/items/', views.ItemForecastView.as_view(), name='item-forecasts'),
     path('forecast/items/<int:pk>/', views.ItemForecastUpdateView.as_view(), name='item-forecast-detail'),
     path('forecast/customers/', views.CustomerForecastView.as_view(), name='customer-forecasts'),
-    path('forecast/customers/<int:pk>/', views.CustomerForecastUpdateView.as_view(), name='customer-forecast-detail'),
-    
-    # Legacy forecast endpoints removed - use /forecast/items/ and /forecast/customers/ instead
-    
-    path('forecast/summary/', views.ForecastSummaryView.as_view(), name='forecast-summary'),
-    path('forecast/download/', views.download_forecasts, name='download-forecasts'),
+    path('forecast/history/', views.HistoricalForecastListView.as_view(), name='historical-forecast-list'),
+    path('forecast/generation/<str:generation_id>/', views.ForecastByGenerationView.as_view(), name='forecast-by-generation'),
     
     # Master data endpoints
     path('items/', views.ItemListView.as_view(), name='items-list'),
