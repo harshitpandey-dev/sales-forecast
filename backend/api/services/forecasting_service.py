@@ -140,49 +140,8 @@ class ForecastingService:
         if not historical_sales.exists():
             return pd.DataFrame(), pd.DataFrame()
         
-        # Convert to DataFrame with unit conversion to kg
-        all_data = []
-        customer_data = []
-        
-        for sale in historical_sales:
-            # Validate that required fields are present
-            if not sale.item or not sale.qty or not sale.unit or not sale.date:
-                logger.warning(f"Skipping sale record with missing required fields: item={bool(sale.item)}, qty={bool(sale.qty)}, unit={bool(sale.unit)}, date={bool(sale.date)}")
-                continue
-                
-            # Get item unit conversion ratios
-            item_units = sale.item.item_units or {}
-            
-            # Convert quantity to kg based on the unit used in the sale
-            qty_in_kg = self._convert_to_kg(float(sale.qty), sale.unit, item_units)
-            
-            # Skip if item name is "N/A"
-            if sale.item.item_name == 'N/A':
-                continue
-                
-            # Common data for both datasets
-            common_data = {
-                'item_id': sale.item.id,
-                'item_name': sale.item.item_name,
-                'date': sale.date,
-                'original_qty': float(sale.qty),
-                'original_unit': sale.unit,
-                'qty_kg': qty_in_kg,  # All quantities converted to kg
-                'rate': float(sale.rate) if sale.rate is not None else 0.0,
-                'total_value': float(sale.total_value) if sale.total_value is not None else 0.0
-            }
-            
-            # Add to all_data (for item forecasts) - includes data with null customers
-            all_data.append(common_data.copy())
-            
-            # Add to customer_data only if customer exists and is not named 'N/A' (for customer forecasts)
-            if sale.customer is not None and sale.customer.customer_name != 'N/A':
-                customer_entry = common_data.copy()
-                customer_entry.update({
-                    'customer_id': sale.customer.id,
-                    'customer_name': sale.customer.customer_name,
-                })
-                customer_data.append(customer_entry)
+        # Convert to DataFrames with unit conversion to kg
+        all_data, customer_data = self._process_sales_data(historical_sales)
         
         # Create DataFrames
         all_df = pd.DataFrame(all_data)
@@ -191,104 +150,115 @@ class ForecastingService:
         if all_df.empty:
             return pd.DataFrame(), pd.DataFrame()
         
-        # Process all_df for item forecasts (includes null customer data)
-        all_df['date'] = pd.to_datetime(all_df['date'])
-        all_df['month_year'] = all_df['date'].dt.to_period('M')
-        all_df['date'] = all_df['date'].dt.date
+        # Process DataFrames for monthly aggregation
+        all_monthly_agg = self._aggregate_monthly_data(
+            all_df, ['item_id', 'item_name', 'month_year']
+        )
         
-        all_monthly_agg = all_df.groupby(['item_id', 'item_name', 'month_year']).agg({
-            'qty_kg': 'sum',  # Sum quantities in kg
-            'date': 'max'     # Latest date in the month for reference
-        }).reset_index()
-        
-        # Process customer_df for customer forecasts (excludes null customer data)
         customer_monthly_agg = pd.DataFrame()
         if not customer_df.empty:
-            customer_df['date'] = pd.to_datetime(customer_df['date'])
-            customer_df['month_year'] = customer_df['date'].dt.to_period('M')
-            customer_df['date'] = customer_df['date'].dt.date
-            
-            customer_monthly_agg = customer_df.groupby(['item_id', 'item_name', 'customer_id', 'customer_name', 'month_year']).agg({
-                'qty_kg': 'sum',  # Sum quantities in kg
-                'date': 'max'     # Latest date in the month for reference
-            }).reset_index()
+            customer_monthly_agg = self._aggregate_monthly_data(
+                customer_df, ['item_id', 'item_name', 'customer_id', 'customer_name', 'month_year']
+            )
         
         return all_monthly_agg, customer_monthly_agg
     
+    def _process_sales_data(self, historical_sales):
+        """Process historical sales data into lists for DataFrame creation"""
+        all_data = []
+        customer_data = []
+        
+        for sale in historical_sales:
+            # Validate required fields
+            if not self._is_valid_sale_record(sale):
+                continue
+                
+            # Skip if item name is "N/A"
+            if sale.item.item_name == 'N/A':
+                continue
+            
+            # Get item unit conversion and convert quantity to kg
+            item_units = sale.item.item_units or {}
+            qty_in_kg = self._convert_to_kg(float(sale.qty), sale.unit, item_units)
+            
+            # Create common data structure
+            common_data = self._create_sale_data_entry(sale, qty_in_kg)
+            
+            # Add to all_data (for item forecasts) - includes data with null customers
+            all_data.append(common_data.copy())
+            
+            # Add to customer_data only if valid customer (for customer forecasts)
+            if self._is_valid_customer(sale.customer):
+                customer_entry = common_data.copy()
+                customer_entry.update({
+                    'customer_id': sale.customer.id,
+                    'customer_name': sale.customer.customer_name,
+                })
+                customer_data.append(customer_entry)
+        
+        return all_data, customer_data
+    
+    def _is_valid_sale_record(self, sale):
+        """Validate that sale record has all required fields"""
+        if not sale.item or not sale.qty or not sale.unit or not sale.date:
+            logger.warning(f"Skipping sale record with missing required fields: item={bool(sale.item)}, qty={bool(sale.qty)}, unit={bool(sale.unit)}, date={bool(sale.date)}")
+            return False
+        return True
+    
+    def _is_valid_customer(self, customer):
+        """Check if customer is valid for customer forecasts"""
+        return customer is not None and customer.customer_name != 'N/A'
+    
+    def _create_sale_data_entry(self, sale, qty_in_kg):
+        """Create standardized data entry for a sale record"""
+        return {
+            'item_id': sale.item.id,
+            'item_name': sale.item.item_name,
+            'date': sale.date,
+            'original_qty': float(sale.qty),
+            'original_unit': sale.unit,
+            'qty_kg': qty_in_kg,
+            'rate': float(sale.rate) if sale.rate is not None else 0.0,
+            'total_value': float(sale.total_value) if sale.total_value is not None else 0.0
+        }
+    
+    def _aggregate_monthly_data(self, df, groupby_cols):
+        """Aggregate DataFrame by month with standardized processing"""
+        df['date'] = pd.to_datetime(df['date'])
+        df['month_year'] = df['date'].dt.to_period('M')
+        df['date'] = df['date'].dt.date
+        
+        return df.groupby(groupby_cols).agg({
+            'qty_kg': 'sum',  # Sum quantities in kg
+            'date': 'max'     # Latest date in the month for reference
+        }).reset_index()
+    
     def _generate_item_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, generation_month):
-        """
-        Generate item forecasts (total for each item irrespective of customer)
-        
-        Includes ALL historical sales data, even where customer is null or invoice is null
-        This ensures complete item-level forecasting based on total company sales per item
-        
-        Args:
-            monthly_data (DataFrame): Monthly aggregated data (includes null customer data)
-            months_to_forecast (int): Number of months to forecast
-            generation_batch_id (UUID): Batch ID for this generation run
-            generation_month (date): Month when forecast was generated
-            
-        Returns:
-            tuple: (forecasts_created, regression_forecasts, cold_start_forecasts)
-        """
-        forecasts_created = 0
-        regression_forecasts = 0
-        cold_start_forecasts = 0
-        
-        if monthly_data.empty:
-            return forecasts_created, regression_forecasts, cold_start_forecasts
-        
-        # Data is already aggregated by item and month (includes null customer data)
-        item_aggregated = monthly_data
-        
-        # Get unique items
-        unique_items = item_aggregated[['item_id', 'item_name']].drop_duplicates()
-        
-        for _, item_row in unique_items.iterrows():
-            item_id = item_row['item_id']
-            item_name = item_row['item_name']
-            
-            # Get data for this specific item
-            item_data = item_aggregated[
-                item_aggregated['item_id'] == item_id
-            ].sort_values('month_year')
-            
-            history_months_used = len(item_data)
-            
-            if len(item_data) >= self.min_months_for_regression:
-                # Use regression for forecasting
-                forecasts = self._generate_regression_forecast(
-                    item_data, item_id, None, months_to_forecast,
-                    history_months_used, generation_batch_id, generation_month
-                )
-                regression_forecasts += len(forecasts)
-            else:
-                # Use average for cold start
-                forecasts = self._generate_cold_start_forecast(
-                    item_data, item_id, None, months_to_forecast,
-                    history_months_used, generation_batch_id, generation_month
-                )
-                cold_start_forecasts += len(forecasts)
-            
-            # Save forecasts
-            for forecast in forecasts:
-                self._save_item_forecast(forecast)
-                forecasts_created += 1
-        
-        return forecasts_created, regression_forecasts, cold_start_forecasts
+        """Generate item forecasts (total for each item irrespective of customer)"""
+        return self._generate_forecasts(
+            monthly_data, months_to_forecast, generation_batch_id, generation_month,
+            forecast_type='item', groupby_cols=['item_id', 'item_name']
+        )
     
     def _generate_customer_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, generation_month):
+        """Generate customer forecasts for item-customer combinations"""
+        return self._generate_forecasts(
+            monthly_data, months_to_forecast, generation_batch_id, generation_month,
+            forecast_type='customer', groupby_cols=['item_id', 'customer_id']
+        )
+    
+    def _generate_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, generation_month, 
+                          forecast_type, groupby_cols):
         """
-        Generate customer forecasts for item-customer combinations
-        
-        Only includes data with valid customer associations (excludes null customers)
-        This ensures customer-specific forecasting based on historical customer behavior
+        Unified forecast generation method for both item and customer forecasts
         
         Args:
-            monthly_data (DataFrame): Monthly aggregated data (customer data only)
+            monthly_data (DataFrame): Monthly aggregated data
             months_to_forecast (int): Number of months to forecast
             generation_batch_id (UUID): Batch ID for this generation run
             generation_month (date): Month when forecast was generated
+            forecast_type (str): 'item' or 'customer'
+            groupby_cols (list): Columns to group by for unique combinations
             
         Returns:
             tuple: (forecasts_created, regression_forecasts, cold_start_forecasts)
@@ -300,38 +270,39 @@ class ForecastingService:
         if monthly_data.empty:
             return forecasts_created, regression_forecasts, cold_start_forecasts
         
-        item_customer_combinations = monthly_data.groupby(['item_id', 'customer_id']).size().reset_index()
+        # Get unique combinations based on forecast type
+        if forecast_type == 'item':
+            unique_combinations = monthly_data[groupby_cols].drop_duplicates()
+            filter_func = lambda row, data: data['item_id'] == row['item_id']
+        else:  # customer
+            unique_combinations = monthly_data.groupby(groupby_cols).size().reset_index()
+            filter_func = lambda row, data: (data['item_id'] == row['item_id']) & (data['customer_id'] == row['customer_id'])
         
-        for _, combination in item_customer_combinations.iterrows():
-            item_id = combination['item_id']
-            customer_id = combination['customer_id']
-            
+        for _, combination_row in unique_combinations.iterrows():
             # Get data for this specific combination
-            combination_data = monthly_data[
-                (monthly_data['item_id'] == item_id) & 
-                (monthly_data['customer_id'] == customer_id)
-            ].sort_values('month_year')
+            combination_data = monthly_data[filter_func(combination_row, monthly_data)].sort_values('month_year')
             
+            item_id = combination_row['item_id']
+            customer_id = combination_row.get('customer_id')
             history_months_used = len(combination_data)
             
+            # Generate forecasts based on available historical data
             if len(combination_data) >= self.min_months_for_regression:
-                # Use regression for forecasting
                 forecasts = self._generate_regression_forecast(
                     combination_data, item_id, customer_id, months_to_forecast,
                     history_months_used, generation_batch_id, generation_month
                 )
                 regression_forecasts += len(forecasts)
             else:
-                # Use average for cold start
                 forecasts = self._generate_cold_start_forecast(
                     combination_data, item_id, customer_id, months_to_forecast,
                     history_months_used, generation_batch_id, generation_month
                 )
                 cold_start_forecasts += len(forecasts)
             
-            # Save forecasts
+            # Save forecasts using unified save method
             for forecast in forecasts:
-                self._save_customer_forecast(forecast)
+                self._save_forecast(forecast, forecast_type)
                 forecasts_created += 1
         
         return forecasts_created, regression_forecasts, cold_start_forecasts
@@ -389,20 +360,11 @@ class ForecastingService:
             # Ensure non-negative predictions and round to integer
             predicted_qty = max(0, round(predicted_qty))
             
-            forecast_entry = {
-                'item_id': item_id,
-                'forecast_month': future_month.to_timestamp().date(),
-                'predicted_quantity': int(predicted_qty),  # Forecast quantity in kg
-                'history_months_used': history_months_used,
-                'generation_batch_id': generation_batch_id,
-                'generation_month': generation_month,
-                'method': 'linear_regression'
-            }
-            
-            # Add customer_id only if provided (for customer forecasts)
-            if customer_id is not None:
-                forecast_entry['customer_id'] = customer_id
-                
+            forecast_entry = self._create_forecast_entry(
+                item_id, customer_id, future_month.to_timestamp().date(),
+                int(predicted_qty), history_months_used, generation_batch_id,
+                generation_month, 'linear_regression'
+            )
             forecasts.append(forecast_entry)
         
         return forecasts
@@ -436,135 +398,141 @@ class ForecastingService:
         for i in range(months_to_forecast):
             future_month = current_month + i
             
-            forecast_entry = {
-                'item_id': item_id,
-                'forecast_month': future_month.to_timestamp().date(),
-                'predicted_quantity': avg_qty,  # Forecast quantity in kg
-                'history_months_used': history_months_used,
-                'generation_batch_id': generation_batch_id,
-                'generation_month': generation_month,
-                'method': 'average'
-            }
-            
-            # Add customer_id only if provided (for customer forecasts)
-            if customer_id is not None:
-                forecast_entry['customer_id'] = customer_id
-                
+            forecast_entry = self._create_forecast_entry(
+                item_id, customer_id, future_month.to_timestamp().date(),
+                avg_qty, history_months_used, generation_batch_id,
+                generation_month, 'average'
+            )
             forecasts.append(forecast_entry)
         
         return forecasts
     
-    def _save_item_forecast(self, forecast_data):
-        """Save item forecast result to ItemForecast table"""
-        try:
-            # Validate required fields
-            required_fields = ['item_id', 'forecast_month', 'predicted_quantity', 
-                             'generation_month', 'generation_batch_id', 'history_months_used']
-            for field in required_fields:
-                if field not in forecast_data:
-                    raise ValueError(f"Missing required field: {field}")
+    def _create_forecast_entry(self, item_id, customer_id, forecast_month, predicted_quantity,
+                             history_months_used, generation_batch_id, generation_month, method):
+        """Create a standardized forecast entry dictionary"""
+        forecast_entry = {
+            'item_id': item_id,
+            'forecast_month': forecast_month,
+            'predicted_quantity': predicted_quantity,
+            'history_months_used': history_months_used,
+            'generation_batch_id': generation_batch_id,
+            'generation_month': generation_month,
+            'method': method
+        }
+        
+        # Add customer_id only if provided (for customer forecasts)
+        if customer_id is not None:
+            forecast_entry['customer_id'] = customer_id
             
-            item = Item.objects.get(id=forecast_data['item_id'], company=self.company)
-            
-            ItemForecast.objects.create(
-                company=self.company,
-                item=item,
-                forecast_month=forecast_data['forecast_month'],
-                predicted_quantity=forecast_data['predicted_quantity'],
-                generation_month=forecast_data['generation_month'],
-                generation_batch_id=forecast_data['generation_batch_id'],
-                history_months_used=forecast_data['history_months_used'],
-                is_edited_by_user=False
-            )
-        except Item.DoesNotExist:
-            logger.error(f"Item not found: {forecast_data.get('item_id')}")
-        except Exception as e:
-            logger.error(f"Error saving item forecast result: {e}")
+        return forecast_entry
     
-    def _save_customer_forecast(self, forecast_data):
-        """Save customer forecast result to CustomerForecast table"""
+    def _save_forecast(self, forecast_data, forecast_type):
+        """Unified method to save forecast results to appropriate table"""
         try:
-            # Validate required fields
-            required_fields = ['item_id', 'customer_id', 'forecast_month', 'predicted_quantity', 
-                             'generation_month', 'generation_batch_id', 'history_months_used']
-            for field in required_fields:
-                if field not in forecast_data:
-                    raise ValueError(f"Missing required field: {field}")
+            # Validate common required fields
+            base_fields = ['item_id', 'forecast_month', 'predicted_quantity', 
+                          'generation_month', 'generation_batch_id', 'history_months_used']
+            required_fields = base_fields + (['customer_id'] if forecast_type == 'customer' else [])
             
+            self._validate_forecast_fields(forecast_data, required_fields)
+            
+            # Get required objects
             item = Item.objects.get(id=forecast_data['item_id'], company=self.company)
-            customer = Customer.objects.get(id=forecast_data['customer_id'], company=self.company)
             
-            CustomerForecast.objects.create(
-                company=self.company,
-                item=item,
-                customer=customer,
-                forecast_month=forecast_data['forecast_month'],
-                predicted_quantity=forecast_data['predicted_quantity'],
-                generation_month=forecast_data['generation_month'],
-                generation_batch_id=forecast_data['generation_batch_id'],
-                history_months_used=forecast_data['history_months_used'],
-                is_edited_by_user=False
-            )
+            # Common forecast data
+            common_data = {
+                'company': self.company,
+                'item': item,
+                'forecast_month': forecast_data['forecast_month'],
+                'predicted_quantity': forecast_data['predicted_quantity'],
+                'generation_month': forecast_data['generation_month'],
+                'generation_batch_id': forecast_data['generation_batch_id'],
+                'history_months_used': forecast_data['history_months_used'],
+                'is_edited_by_user': False
+            }
+            
+            if forecast_type == 'item':
+                ItemForecast.objects.create(**common_data)
+            else:  # customer
+                customer = Customer.objects.get(id=forecast_data['customer_id'], company=self.company)
+                common_data['customer'] = customer
+                CustomerForecast.objects.create(**common_data)
+                
         except Item.DoesNotExist:
             logger.error(f"Item not found: {forecast_data.get('item_id')}")
         except Customer.DoesNotExist:
             logger.error(f"Customer not found: {forecast_data.get('customer_id')}")
         except Exception as e:
-            logger.error(f"Error saving customer forecast result: {e}")
+            logger.error(f"Error saving {forecast_type} forecast result: {e}")
+    
+    def _validate_forecast_fields(self, forecast_data, required_fields):
+        """Validate that all required fields are present in forecast data"""
+        for field in required_fields:
+            if field not in forecast_data:
+                raise ValueError(f"Missing required field: {field}")
+    
+    def _save_item_forecast(self, forecast_data):
+        """Save item forecast result to ItemForecast table"""
+        self._save_forecast(forecast_data, 'item')
+    
+    def _save_customer_forecast(self, forecast_data):
+        """Save customer forecast result to CustomerForecast table"""
+        self._save_forecast(forecast_data, 'customer')
     
     def get_item_forecast_results(self, generation_batch_id=None, filters=None):
-        """
-        Get item forecast results
-        
-        Args:
-            generation_batch_id (UUID): Optional batch ID to filter by
-            filters (dict): Optional filters (item_id, forecast_month, etc.)
-            
-        Returns:
-            QuerySet: ItemForecast objects
-        """
-        queryset = ItemForecast.objects.filter(company=self.company).select_related('item')
-        
-        if generation_batch_id:
-            queryset = queryset.filter(generation_batch_id=generation_batch_id)
-            
-        if filters:
-            if 'item_id' in filters:
-                queryset = queryset.filter(item_id=filters['item_id'])
-            if 'forecast_month' in filters:
-                queryset = queryset.filter(forecast_month=filters['forecast_month'])
-            if 'generation_month' in filters:
-                queryset = queryset.filter(generation_month=filters['generation_month'])
-        
-        return queryset.order_by('item__item_name', 'forecast_month')
+        """Get item forecast results"""
+        return self._get_forecast_results(
+            ItemForecast, generation_batch_id, filters,
+            select_related=['item'], 
+            order_by=['item__item_name', 'forecast_month']
+        )
 
     def get_customer_forecast_results(self, generation_batch_id=None, filters=None):
+        """Get customer forecast results"""
+        return self._get_forecast_results(
+            CustomerForecast, generation_batch_id, filters,
+            select_related=['item', 'customer'],
+            order_by=['customer__customer_name', 'item__item_name', 'forecast_month']
+        )
+    
+    def _get_forecast_results(self, model_class, generation_batch_id=None, filters=None, 
+                            select_related=None, order_by=None):
         """
-        Get customer forecast results
+        Unified method to get forecast results with common filtering logic
         
         Args:
+            model_class: ItemForecast or CustomerForecast model class
             generation_batch_id (UUID): Optional batch ID to filter by
-            filters (dict): Optional filters (item_id, customer_id, forecast_month, etc.)
+            filters (dict): Optional filters
+            select_related (list): Fields to select_related
+            order_by (list): Fields to order by
             
         Returns:
-            QuerySet: CustomerForecast objects
+            QuerySet: Filtered forecast objects
         """
-        queryset = CustomerForecast.objects.filter(company=self.company).select_related('item', 'customer')
+        queryset = model_class.objects.filter(company=self.company)
+        
+        if select_related:
+            queryset = queryset.select_related(*select_related)
         
         if generation_batch_id:
             queryset = queryset.filter(generation_batch_id=generation_batch_id)
             
         if filters:
-            if 'item_id' in filters:
-                queryset = queryset.filter(item_id=filters['item_id'])
-            if 'customer_id' in filters:
+            # Apply common filters
+            common_filters = ['item_id', 'forecast_month', 'generation_month']
+            for filter_name in common_filters:
+                if filter_name in filters:
+                    queryset = queryset.filter(**{filter_name: filters[filter_name]})
+            
+            # Apply customer_id filter only for CustomerForecast
+            if 'customer_id' in filters and model_class == CustomerForecast:
                 queryset = queryset.filter(customer_id=filters['customer_id'])
-            if 'forecast_month' in filters:
-                queryset = queryset.filter(forecast_month=filters['forecast_month'])
-            if 'generation_month' in filters:
-                queryset = queryset.filter(generation_month=filters['generation_month'])
         
-        return queryset.order_by('customer__customer_name', 'item__item_name', 'forecast_month')
+        if order_by:
+            queryset = queryset.order_by(*order_by)
+            
+        return queryset
 
     def update_item_forecast(self, forecast_id, edited_quantity, user):
         """
@@ -618,43 +586,20 @@ class ForecastingService:
             list: List of unique forecast generations with metadata
         """
         try:
-            # Get unique generation months and batch IDs from both tables
-            item_generations = ItemForecast.objects.filter(company=self.company).values(
-                'generation_month', 'generation_batch_id', 'created_at'
-            ).distinct().order_by('-created_at')
+            # Get generations from both tables
+            forecast_tables = [
+                (ItemForecast, 'has_item_forecasts'),
+                (CustomerForecast, 'has_customer_forecasts')
+            ]
             
-            customer_generations = CustomerForecast.objects.filter(company=self.company).values(
-                'generation_month', 'generation_batch_id', 'created_at'
-            ).distinct().order_by('-created_at')
-            
-            # Combine and deduplicate by generation_batch_id
             all_generations = {}
             
-            for gen in item_generations:
-                batch_id = str(gen['generation_batch_id'])
-                if batch_id not in all_generations:
-                    all_generations[batch_id] = {
-                        'generation_batch_id': batch_id,
-                        'generation_month': gen['generation_month'],
-                        'created_at': gen['created_at'],
-                        'has_item_forecasts': True,
-                        'has_customer_forecasts': False
-                    }
-                else:
-                    all_generations[batch_id]['has_item_forecasts'] = True
-            
-            for gen in customer_generations:
-                batch_id = str(gen['generation_batch_id'])
-                if batch_id not in all_generations:
-                    all_generations[batch_id] = {
-                        'generation_batch_id': batch_id,
-                        'generation_month': gen['generation_month'],
-                        'created_at': gen['created_at'],
-                        'has_item_forecasts': False,
-                        'has_customer_forecasts': True
-                    }
-                else:
-                    all_generations[batch_id]['has_customer_forecasts'] = True
+            for model_class, flag_name in forecast_tables:
+                generations = model_class.objects.filter(company=self.company).values(
+                    'generation_month', 'generation_batch_id', 'created_at'
+                ).distinct().order_by('-created_at')
+                
+                self._process_generations(generations, all_generations, flag_name)
             
             # Convert to sorted list by created_at (newest first)
             generations_list = list(all_generations.values())
@@ -665,6 +610,20 @@ class ForecastingService:
         except Exception as e:
             logger.error(f"Error getting historical forecast list: {e}")
             return []
+    
+    def _process_generations(self, generations, all_generations, flag_name):
+        """Process generations from a forecast table and update the combined dictionary"""
+        for gen in generations:
+            batch_id = str(gen['generation_batch_id'])
+            if batch_id not in all_generations:
+                all_generations[batch_id] = {
+                    'generation_batch_id': batch_id,
+                    'generation_month': gen['generation_month'],
+                    'created_at': gen['created_at'],
+                    'has_item_forecasts': False,
+                    'has_customer_forecasts': False
+                }
+            all_generations[batch_id][flag_name] = True
 
     def get_forecast_by_generation_id(self, generation_batch_id):
         """
