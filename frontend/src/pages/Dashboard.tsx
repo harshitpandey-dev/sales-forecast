@@ -3,12 +3,9 @@ import {
   Grid,
   Title,
   Text,
-  Card,
   Group,
   Stack,
-  ActionIcon,
   Button,
-  Container,
   Skeleton,
   SegmentedControl,
   Box,
@@ -20,8 +17,6 @@ import {
   IconUsers,
   IconCurrencyRupee,
   IconRefresh,
-  IconArrowUp,
-  IconArrowDown,
   IconPackage,
   IconReceipt,
   IconAlertCircle,
@@ -103,72 +98,6 @@ export default function Dashboard() {
       maximumFractionDigits: 0,
     }).format(amount);
   };
-
-  const StatCard = ({
-    title,
-    value,
-    icon,
-    growth,
-    color,
-    format,
-    isLoading,
-  }: any) => (
-    <Card
-      shadow="sm"
-      padding="lg"
-      radius="md"
-      style={{
-        background: "white",
-        border: "1px solid #e5e7eb",
-        height: "100%",
-      }}
-    >
-      <Group justify="space-between" align="flex-start">
-        <Stack gap="xs" style={{ flex: 1 }}>
-          <Text size="sm" c="dimmed" fw={500}>
-            {title}
-          </Text>
-          {isLoading ? (
-            <Skeleton height={32} width="80%" />
-          ) : (
-            <Text size="xl" fw={700} c="dark">
-              {format ? format(value) : value?.toLocaleString() || "0"}
-            </Text>
-          )}
-          {growth !== undefined && !isLoading && (
-            <Group gap={4}>
-              {growth > 0 ? (
-                <IconArrowUp size={16} style={{ color: "#10b981" }} />
-              ) : (
-                <IconArrowDown size={16} style={{ color: "#ef4444" }} />
-              )}
-              <Text size="sm" c={growth > 0 ? "green" : "red"}>
-                {Math.abs(growth)}%
-              </Text>
-            </Group>
-          )}
-        </Stack>
-        <ActionIcon
-          variant="light"
-          color={color}
-          size="xl"
-          radius="md"
-          style={{
-            backgroundColor:
-              color === "green"
-                ? "#dcfce7"
-                : color === "blue"
-                ? "#dbeafe"
-                : color === "orange"
-                ? "#fed7aa"
-                : "#f3e8ff",
-          }}
-        >
-          {icon}
-        </ActionIcon>
-      </Group>
-    </Card>
-  );
 
   const TopItemsCard = () => (
     <Box

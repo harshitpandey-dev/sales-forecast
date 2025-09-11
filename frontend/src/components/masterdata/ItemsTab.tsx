@@ -17,15 +17,21 @@ import {
   Badge,
   SimpleGrid,
   Divider,
+  Pagination,
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
-import { useDisclosure } from "@mantine/hooks";
+import { useDisclosure, useDebouncedValue } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import {
   IconPlus,
   IconEdit,
   IconTrash,
   IconAlertCircle,
+  IconSearch,
+  IconSelector,
+  IconChevronUp,
+  IconChevronDown,
+  IconX,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -129,6 +135,9 @@ function UnitsForm({ form }: UnitsFormProps) {
   );
 }
 
+type SortField = "item_name" | "created_at";
+type SortDirection = "asc" | "desc";
+
 export default function ItemsTab({}: ItemsTabProps) {
   const queryClient = useQueryClient();
   const [createOpened, { open: openCreate, close: closeCreate }] =
@@ -138,6 +147,15 @@ export default function ItemsTab({}: ItemsTabProps) {
   const [deleteOpened, { open: openDelete, close: closeDelete }] =
     useDisclosure(false);
   const [selectedItem, setSelectedItem] = React.useState<Item | null>(null);
+
+  // Search, sort, and pagination state
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [debouncedSearch] = useDebouncedValue(searchQuery, 300);
+  const [sortField, setSortField] = React.useState<SortField>("item_name");
+  const [sortDirection, setSortDirection] =
+    React.useState<SortDirection>("asc");
+  const [activePage, setActivePage] = React.useState(1);
+  const recordsPerPage = 30;
 
   // Fetch items
   const {
@@ -295,6 +313,75 @@ export default function ItemsTab({}: ItemsTabProps) {
     }
   };
 
+  // Reset page when search changes
+  React.useEffect(() => {
+    setActivePage(1);
+  }, [debouncedSearch]);
+
+  // Filtering and sorting logic
+  const filteredAndSortedItems = React.useMemo(() => {
+    if (!items) return [];
+
+    let filtered = items;
+
+    // Apply search filter
+    if (debouncedSearch) {
+      filtered = items.filter((item: Item) =>
+        item.item_name.toLowerCase().includes(debouncedSearch.toLowerCase())
+      );
+    }
+
+    // Apply sorting
+    filtered.sort((a: Item, b: Item) => {
+      let aValue: string | Date;
+      let bValue: string | Date;
+
+      if (sortField === "item_name") {
+        aValue = a.item_name.toLowerCase();
+        bValue = b.item_name.toLowerCase();
+      } else {
+        aValue = new Date(a.created_at);
+        bValue = new Date(b.created_at);
+      }
+
+      if (sortDirection === "asc") {
+        return aValue < bValue ? -1 : aValue > bValue ? 1 : 0;
+      } else {
+        return aValue > bValue ? -1 : aValue < bValue ? 1 : 0;
+      }
+    });
+
+    return filtered;
+  }, [items, debouncedSearch, sortField, sortDirection]);
+
+  // Pagination calculations
+  const totalPages = Math.ceil(filteredAndSortedItems.length / recordsPerPage);
+  const startIndex = (activePage - 1) * recordsPerPage;
+  const endIndex = startIndex + recordsPerPage;
+  const paginatedItems = filteredAndSortedItems.slice(startIndex, endIndex);
+
+  // Sorting handlers
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection(sortDirection === "asc" ? "desc" : "asc");
+    } else {
+      setSortField(field);
+      setSortDirection("asc");
+    }
+    setActivePage(1); // Reset to first page when sorting
+  };
+
+  const getSortIcon = (field: SortField) => {
+    if (sortField !== field) {
+      return <IconSelector size={14} />;
+    }
+    return sortDirection === "asc" ? (
+      <IconChevronUp size={14} />
+    ) : (
+      <IconChevronDown size={14} />
+    );
+  };
+
   if (isLoading) {
     return (
       <Center h={200}>
@@ -331,85 +418,152 @@ export default function ItemsTab({}: ItemsTabProps) {
         </Button>
       </Group>
 
+      {/* Search Box */}
+      <TextInput
+        placeholder="Search items by name..."
+        leftSection={<IconSearch size={16} />}
+        rightSection={
+          searchQuery ? (
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              onClick={() => setSearchQuery("")}
+              style={{ cursor: "pointer" }}
+            >
+              <IconX size={14} />
+            </ActionIcon>
+          ) : null
+        }
+        value={searchQuery}
+        onChange={(event) => setSearchQuery(event.target.value)}
+        style={{ maxWidth: 400 }}
+      />
+
       <Paper withBorder radius="md">
-        {items.length === 0 ? (
+        {filteredAndSortedItems.length === 0 ? (
           <Center p="xl">
             <Stack align="center" gap="sm">
-              <Text c="dimmed">No items found</Text>
-              <Button
-                leftSection={<IconPlus size={16} />}
-                onClick={openCreate}
-                variant="light"
-              >
-                Add your first item
-              </Button>
+              <Text c="dimmed">
+                {debouncedSearch
+                  ? "No items found matching your search"
+                  : "No items found"}
+              </Text>
+              {!debouncedSearch && (
+                <Button
+                  leftSection={<IconPlus size={16} />}
+                  onClick={openCreate}
+                  variant="light"
+                >
+                  Add your first item
+                </Button>
+              )}
             </Stack>
           </Center>
         ) : (
-          <Box style={{ overflowX: "auto" }}>
-            <Table striped highlightOnHover>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Item Name</Table.Th>
-                  <Table.Th>Units</Table.Th>
-                  <Table.Th>Created At</Table.Th>
-                  <Table.Th style={{ width: 120 }}>Actions</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {items.map((item: Item) => (
-                  <Table.Tr key={item.id}>
-                    <Table.Td>
-                      <Text fw={400}>{item.item_name}</Text>
-                    </Table.Td>
-                    <Table.Td>
+          <Stack gap="md">
+            <Box style={{ overflowX: "auto" }}>
+              <Table striped highlightOnHover>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th
+                      style={{ cursor: "pointer", userSelect: "none" }}
+                      onClick={() => handleSort("item_name")}
+                    >
                       <Group gap="xs">
-                        {item.item_units &&
-                        Object.keys(item.item_units).length > 0 ? (
-                          Object.entries(item.item_units).map(
-                            ([unit, value]) => (
-                              <Badge key={unit} variant="light" size="sm">
-                                {unit}: {value}
-                              </Badge>
-                            )
-                          )
-                        ) : (
-                          <Text size="sm" c="dimmed">
-                            No units
-                          </Text>
-                        )}
+                        <Text>Item Name</Text>
+                        {getSortIcon("item_name")}
                       </Group>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm" c="dimmed">
-                        {new Date(item.created_at).toLocaleDateString()}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
+                    </Table.Th>
+                    <Table.Th>Units</Table.Th>
+                    <Table.Th
+                      style={{ cursor: "pointer", userSelect: "none" }}
+                      onClick={() => handleSort("created_at")}
+                    >
                       <Group gap="xs">
-                        <ActionIcon
-                          variant="subtle"
-                          color="blue"
-                          onClick={() => handleEdit(item)}
-                          disabled={updateMutation.isPending}
-                        >
-                          <IconEdit size={16} />
-                        </ActionIcon>
-                        <ActionIcon
-                          variant="subtle"
-                          color="red"
-                          onClick={() => handleDelete(item)}
-                          disabled={deleteMutation.isPending}
-                        >
-                          <IconTrash size={16} />
-                        </ActionIcon>
+                        <Text>Created At</Text>
+                        {getSortIcon("created_at")}
                       </Group>
-                    </Table.Td>
+                    </Table.Th>
+                    <Table.Th style={{ width: 120 }}>Actions</Table.Th>
                   </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Box>
+                </Table.Thead>
+                <Table.Tbody>
+                  {paginatedItems.map((item: Item) => (
+                    <Table.Tr key={item.id}>
+                      <Table.Td>
+                        <Text fw={400}>{item.item_name}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Group gap="xs">
+                          {item.item_units &&
+                          Object.keys(item.item_units).length > 0 ? (
+                            Object.entries(item.item_units).map(
+                              ([unit, value]) => (
+                                <Badge key={unit} variant="light" size="sm">
+                                  {unit}: {value}
+                                </Badge>
+                              )
+                            )
+                          ) : (
+                            <Text size="sm" c="dimmed">
+                              No units
+                            </Text>
+                          )}
+                        </Group>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" c="dimmed">
+                          {new Date(item.created_at).toLocaleDateString()}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Group gap="xs">
+                          <ActionIcon
+                            variant="subtle"
+                            color="blue"
+                            onClick={() => handleEdit(item)}
+                            disabled={updateMutation.isPending}
+                          >
+                            <IconEdit size={16} />
+                          </ActionIcon>
+                          <ActionIcon
+                            variant="subtle"
+                            color="red"
+                            onClick={() => handleDelete(item)}
+                            disabled={deleteMutation.isPending}
+                          >
+                            <IconTrash size={16} />
+                          </ActionIcon>
+                        </Group>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Box>
+            <Text
+              size="sm"
+              c="dimmed"
+              px="md"
+              pb="md"
+              style={{ textAlign: "right" }}
+            >
+              Showing {startIndex + 1}-
+              {Math.min(endIndex, filteredAndSortedItems.length)} of{" "}
+              {filteredAndSortedItems.length} items
+            </Text>
+            {/* Pagination */}
+            {totalPages > 1 && (
+              <Center pb="md">
+                <Pagination
+                  total={totalPages}
+                  value={activePage}
+                  onChange={setActivePage}
+                  size="sm"
+                />
+              </Center>
+            )}
+          </Stack>
         )}
       </Paper>
 
