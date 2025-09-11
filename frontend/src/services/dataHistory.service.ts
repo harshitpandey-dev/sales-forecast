@@ -313,6 +313,11 @@ class DataHistoryService {
         throw new Error("No records to export");
       }
 
+      const safeNumber = (val: any, digits = 2) => {
+        const num = parseFloat(val);
+        return isNaN(num) ? "0.00" : num.toFixed(digits);
+      };
+
       const headers = [
         "Date",
         "Invoice",
@@ -338,15 +343,17 @@ class DataHistoryService {
               return null;
             }
 
+            console.log("Processing record:", record);
+
             return [
               record.date || "",
-              `"${(record.inv_no || "").replace(/"/g, '""')}"`, // Escape quotes
+              `"${(record.inv_no || "").replace(/"/g, '""')}"`,
               `"${record.customer.customer_name.replace(/"/g, '""')}"`,
               `"${record.item.item_name.replace(/"/g, '""')}"`,
               record.qty || 0,
               `"${(record.unit || "").replace(/"/g, '""')}"`,
-              record.rate || 0,
-              (record.total_value || 0).toFixed(2),
+              safeNumber(record.rate, 2),
+              safeNumber(record.total_value, 2),
             ].join(",");
           })
           .filter((row) => row !== null), // Remove null rows
