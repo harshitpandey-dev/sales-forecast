@@ -97,13 +97,15 @@ class ForecastingService:
             }
         
         # Generate item forecasts (total for each item irrespective of customer, includes null customers)
-        item_forecasts_created, item_regression_forecasts, item_cold_start_forecasts = self._generate_item_forecasts(
-            all_monthly_data, months_to_forecast, generation_batch_id, run_month
+        item_forecasts_created, item_regression_forecasts, item_cold_start_forecasts = self._generate_forecasts(
+            all_monthly_data, months_to_forecast, generation_batch_id, run_month,
+            forecast_type='item', groupby_cols=['item_id', 'item_name']
         )
         
         # Generate customer forecasts (only for data with valid customers)
-        customer_forecasts_created, customer_regression_forecasts, customer_cold_start_forecasts = self._generate_customer_forecasts(
-            customer_monthly_data, months_to_forecast, generation_batch_id, run_month
+        customer_forecasts_created, customer_regression_forecasts, customer_cold_start_forecasts = self._generate_forecasts(
+            customer_monthly_data, months_to_forecast, generation_batch_id, run_month,
+            forecast_type='customer', groupby_cols=['item_id', 'customer_id']
         )
         
         total_forecasts = item_forecasts_created + customer_forecasts_created
@@ -232,20 +234,6 @@ class ForecastingService:
             'qty_kg': 'sum',  # Sum quantities in kg
             'date': 'max'     # Latest date in the month for reference
         }).reset_index()
-    
-    def _generate_item_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, generation_month):
-        """Generate item forecasts (total for each item irrespective of customer)"""
-        return self._generate_forecasts(
-            monthly_data, months_to_forecast, generation_batch_id, generation_month,
-            forecast_type='item', groupby_cols=['item_id', 'item_name']
-        )
-    
-    def _generate_customer_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, generation_month):
-        """Generate customer forecasts for item-customer combinations"""
-        return self._generate_forecasts(
-            monthly_data, months_to_forecast, generation_batch_id, generation_month,
-            forecast_type='customer', groupby_cols=['item_id', 'customer_id']
-        )
     
     def _generate_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, generation_month, 
                           forecast_type, groupby_cols):
@@ -470,31 +458,7 @@ class ForecastingService:
         for field in required_fields:
             if field not in forecast_data:
                 raise ValueError(f"Missing required field: {field}")
-    
-    def _save_item_forecast(self, forecast_data):
-        """Save item forecast result to ItemForecast table"""
-        self._save_forecast(forecast_data, 'item')
-    
-    def _save_customer_forecast(self, forecast_data):
-        """Save customer forecast result to CustomerForecast table"""
-        self._save_forecast(forecast_data, 'customer')
-    
-    def get_item_forecast_results(self, generation_batch_id=None, filters=None):
-        """Get item forecast results"""
-        return self._get_forecast_results(
-            ItemForecast, generation_batch_id, filters,
-            select_related=['item'], 
-            order_by=['item__item_name', 'forecast_month']
-        )
 
-    def get_customer_forecast_results(self, generation_batch_id=None, filters=None):
-        """Get customer forecast results"""
-        return self._get_forecast_results(
-            CustomerForecast, generation_batch_id, filters,
-            select_related=['item', 'customer'],
-            order_by=['customer__customer_name', 'item__item_name', 'forecast_month']
-        )
-    
     def _get_forecast_results(self, model_class, generation_batch_id=None, filters=None, 
                             select_related=None, order_by=None):
         """
@@ -637,10 +601,18 @@ class ForecastingService:
         """
         try:
             # Get item forecasts
-            item_forecasts = self.get_item_forecast_results(generation_batch_id=generation_batch_id)
+            item_forecasts = self._get_forecast_results(
+                ItemForecast, generation_batch_id, None,
+                select_related=['item'], 
+                order_by=['item__item_name', 'forecast_month']
+            )
             
             # Get customer forecasts  
-            customer_forecasts = self.get_customer_forecast_results(generation_batch_id=generation_batch_id)
+            customer_forecasts = self._get_forecast_results(
+                CustomerForecast, generation_batch_id, None,
+                select_related=['item', 'customer'],
+                order_by=['customer__customer_name', 'item__item_name', 'forecast_month']
+            )
             
             # Calculate summary statistics
             item_count = item_forecasts.count()
