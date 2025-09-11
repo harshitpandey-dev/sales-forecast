@@ -8,6 +8,8 @@ import {
   Stack,
   NumberInput,
   Badge,
+  Table,
+  ScrollArea,
 } from "@mantine/core";
 import {
   IconChevronUp,
@@ -189,28 +191,25 @@ export function RenderTable({
       </Group>
 
       {/* Table with horizontal scroll */}
-      <div style={{ flex: 1, overflow: "auto", border: "1px solid #e5e7eb" }}>
-        <table
+      <ScrollArea style={{ flex: 1, border: "1px solid #e5e7eb" }}>
+        <Table
           style={{
-            borderCollapse: "collapse",
             fontSize: "12px",
             minWidth: `${
               stickyLeftOffset + unitColumnWidth + months.length * 100
             }px`,
           }}
-          cellPadding={5}
+          stickyHeader
+          stickyHeaderOffset={0}
         >
-          <thead
+          <Table.Thead
             style={{
-              position: "sticky",
-              top: 0,
-              zIndex: 10,
               backgroundColor: "#f8f9fa",
             }}
           >
-            <tr>
+            <Table.Tr>
               {/* Fixed Name Column */}
-              <th
+              <Table.Th
                 style={{
                   border: "1px solid #dee2e6",
                   backgroundColor: "#f8f9fa",
@@ -219,6 +218,7 @@ export function RenderTable({
                   zIndex: 20,
                   minWidth: `${stickyLeftOffset}px`,
                   maxWidth: `${stickyLeftOffset}px`,
+                  padding: 0,
                 }}
               >
                 <div
@@ -242,9 +242,9 @@ export function RenderTable({
                     {getSortIcon(isItemTable ? "name" : "customer")}
                   </ActionIcon>
                 </div>
-              </th>
+              </Table.Th>
 
-              <th
+              <Table.Th
                 style={{
                   border: "1px solid #dee2e6",
                   backgroundColor: "#f8f9fa",
@@ -253,6 +253,7 @@ export function RenderTable({
                   zIndex: 20,
                   minWidth: `${unitColumnWidth}px`,
                   maxWidth: `${unitColumnWidth}px`,
+                  padding: 0,
                 }}
               >
                 <div style={{ padding: "8px", textAlign: "center" }}>
@@ -260,17 +261,18 @@ export function RenderTable({
                     Unit
                   </Text>
                 </div>
-              </th>
+              </Table.Th>
 
               {/* Month Columns */}
               {months.map((month) => (
-                <th
+                <Table.Th
                   key={month.key}
                   style={{
                     border: "1px solid #dee2e6",
                     backgroundColor: "#f8f9fa",
                     minWidth: "100px",
                     maxWidth: "100px",
+                    padding: 0,
                   }}
                 >
                   <Stack gap={2} align="center" style={{ padding: "8px" }}>
@@ -285,20 +287,20 @@ export function RenderTable({
                       {month.type === "forecast" ? "Forecast" : "Actual"}
                     </Badge>
                   </Stack>
-                </th>
+                </Table.Th>
               ))}
-            </tr>
-          </thead>
-          <tbody>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
             {sortedData.map((row: any, index: number) => (
-              <tr
+              <Table.Tr
                 key={index}
                 style={{
                   backgroundColor: index % 2 === 0 ? "#ffffff" : "#f8f9fa",
                 }}
               >
                 {/* Fixed Name Column */}
-                <td
+                <Table.Td
                   style={{
                     border: "1px solid #dee2e6",
                     position: "sticky",
@@ -307,6 +309,7 @@ export function RenderTable({
                     zIndex: 5,
                     minWidth: `${stickyLeftOffset}px`,
                     maxWidth: `${stickyLeftOffset}px`,
+                    padding: 0,
                   }}
                 >
                   <div
@@ -322,9 +325,9 @@ export function RenderTable({
                       {isItemTable ? row.name : row.customer}
                     </Text>
                   </div>
-                </td>
+                </Table.Td>
 
-                <td
+                <Table.Td
                   style={{
                     border: "1px solid #dee2e6",
                     position: "sticky",
@@ -333,6 +336,7 @@ export function RenderTable({
                     zIndex: 5,
                     minWidth: `${unitColumnWidth}px`,
                     maxWidth: `${unitColumnWidth}px`,
+                    padding: 0,
                   }}
                 >
                   <div style={{ padding: "4px", textAlign: "center" }}>
@@ -340,7 +344,7 @@ export function RenderTable({
                       {row.unit}
                     </Text>
                   </div>
-                </td>
+                </Table.Td>
 
                 {/* Month Data Columns */}
                 {months.map((month) => {
@@ -351,7 +355,7 @@ export function RenderTable({
                   const isForecast = month.type === "forecast";
 
                   return (
-                    <td
+                    <Table.Td
                       key={month.key}
                       onClick={() => {
                         if (isForecast && isEditable) {
@@ -370,6 +374,7 @@ export function RenderTable({
                         cursor:
                           isForecast && isEditable ? "pointer" : "default",
                         position: "relative",
+                        padding: 4,
                       }}
                     >
                       <div style={{ padding: "4px", textAlign: "right" }}>
@@ -431,14 +436,14 @@ export function RenderTable({
                           </Text>
                         )}
                       </div>
-                    </td>
+                    </Table.Td>
                   );
                 })}
-              </tr>
+              </Table.Tr>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </Table.Tbody>
+        </Table>
+      </ScrollArea>
     </Stack>
   );
 }
