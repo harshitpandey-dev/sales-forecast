@@ -29,7 +29,6 @@ class S3Service:
                     aws_secret_access_key=getattr(settings, 'AWS_SECRET_ACCESS_KEY', None),
                     region_name=getattr(settings, 'AWS_S3_REGION_NAME', 'us-east-1')
                 )
-                logger.info("S3 client initialized successfully")
             except Exception as e:
                 logger.error(f"Failed to initialize S3 client: {e}")
                 self.use_s3 = False
@@ -75,7 +74,6 @@ class S3Service:
                     'original_name': os.path.basename(file_path)
                 }
             )
-            logger.info(f"File stored to S3: s3://{self.bucket_name}/{file_path}")
             return True, file_path, None
         except ClientError as e:
             error_msg = f"AWS S3 error: {e}"
@@ -91,7 +89,6 @@ class S3Service:
         try:
             content_file = ContentFile(file_content)
             stored_path = default_storage.save(file_path, content_file)
-            logger.info(f"File stored locally: {stored_path}")
             return True, stored_path, None
         except Exception as e:
             error_msg = f"Error storing file locally: {e}"
@@ -122,7 +119,6 @@ class S3Service:
         try:
             response = self.s3_client.get_object(Bucket=self.bucket_name, Key=file_path)
             file_content = response['Body'].read()
-            logger.info(f"File retrieved from S3: s3://{self.bucket_name}/{file_path}")
             return True, file_content, None
         except ClientError as e:
             if e.response['Error']['Code'] == 'NoSuchKey':
@@ -147,7 +143,6 @@ class S3Service:
             with default_storage.open(file_path, 'rb') as file:
                 file_content = file.read()
             
-            logger.info(f"File retrieved locally: {file_path}")
             return True, file_content, None
         except Exception as e:
             error_msg = f"Error retrieving file locally: {e}"
@@ -201,7 +196,6 @@ class S3Service:
         """Delete file from S3"""
         try:
             self.s3_client.delete_object(Bucket=self.bucket_name, Key=file_path)
-            logger.info(f"File deleted from S3: s3://{self.bucket_name}/{file_path}")
             return True, None
         except ClientError as e:
             error_msg = f"AWS S3 error deleting file: {e}"
@@ -213,7 +207,6 @@ class S3Service:
         try:
             if default_storage.exists(file_path):
                 default_storage.delete(file_path)
-                logger.info(f"File deleted locally: {file_path}")
                 return True, None
             else:
                 return True, None  # File doesn't exist, consider it as successfully deleted
@@ -242,7 +235,6 @@ class S3Service:
                 Params={'Bucket': self.bucket_name, 'Key': file_path},
                 ExpiresIn=expiration
             )
-            logger.info(f"Generated presigned URL for: {file_path}")
             return url
         except ClientError as e:
             logger.error(f"Error generating presigned URL: {e}")

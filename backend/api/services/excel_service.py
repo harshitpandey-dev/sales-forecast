@@ -373,9 +373,6 @@ class ExcelService:
             file.seek(0)
             
             # Read Excel file with optimizations
-            logger.info(f"Starting Excel file processing: {file.name}")
-            start_time = timezone.now()
-            
             df = pd.read_excel(
                 file, 
                 sheet_name='Sales Data',
@@ -383,9 +380,6 @@ class ExcelService:
                 na_values=['', ' ', 'N/A', 'NULL', 'null', '#N/A'],
                 keep_default_na=True
             )
-            
-            logger.info(f"File read completed in {(timezone.now() - start_time).total_seconds():.2f}s. Rows: {len(df)}")
-            logger.info(f"Original columns from Excel file: {list(df.columns)}")
             
             # Validate headers - accept both field names and display names
             expected_headers = ['date', 'invoice_number', 'customer', 'item', 'quantity', 'unit', 'rate', 'total_value']
@@ -404,8 +398,6 @@ class ExcelService:
             current_columns = list(df.columns)
             normalized_columns = {}
             
-            logger.info(f"Original columns from Excel: {current_columns}")
-            
             for col in current_columns:
                 # Check if it's a display name that needs mapping
                 if col in display_to_field_mapping:
@@ -421,12 +413,8 @@ class ExcelService:
                             normalized_columns[col] = field
                             break
             
-            logger.info(f"Column mapping: {normalized_columns}")
-            
             # Rename columns to field names
             df = df.rename(columns=normalized_columns)
-            
-            logger.info(f"Columns after rename: {list(df.columns)}")
             
             # Check for missing headers after normalization
             missing_headers = [h for h in expected_headers if h not in df.columns]
@@ -463,8 +451,6 @@ class ExcelService:
             df = df[~empty_mask].reset_index(drop=True)
             filtered_out_count = original_row_count - len(df)
             
-            logger.info(f"Filtered out {filtered_out_count} empty rows. Processing {len(df)} rows with actual data.")
-            
             # Check row limit on non-empty rows
             if len(df) > ExcelService.MAX_ROWS:
                 logger.warning(f"File exceeds row limit: {len(df)} > {ExcelService.MAX_ROWS}")
@@ -494,14 +480,9 @@ class ExcelService:
             error_count = 0
             total_chunks = (len(df) + ExcelService.CHUNK_SIZE - 1) // ExcelService.CHUNK_SIZE
             
-            logger.info(f"Processing {len(df)} rows in {total_chunks} chunks of {ExcelService.CHUNK_SIZE}")
-            chunk_processing_start = timezone.now()
-            
             for chunk_index, chunk_start in enumerate(range(0, len(df), ExcelService.CHUNK_SIZE)):
                 chunk_end = min(chunk_start + ExcelService.CHUNK_SIZE, len(df))
                 chunk_df = df.iloc[chunk_start:chunk_end]
-                
-                logger.info(f"Processing chunk {chunk_index + 1}/{total_chunks} (rows {chunk_start + 1}-{chunk_end})")
                 
                 chunk_result = ExcelService._process_chunk(
                     chunk_df, chunk_start, user.company, audit_log
@@ -510,17 +491,10 @@ class ExcelService:
                 valid_rows.extend(chunk_result['valid_rows'])
                 error_count += chunk_result['error_count']
             
-            logger.info(f"Chunk processing completed in {(timezone.now() - chunk_processing_start).total_seconds():.2f}s")
-            
             # Perform business validation on all valid rows
-            business_validation_start = timezone.now()
-            logger.info(f"Starting business validation for {len(valid_rows)} valid rows")
-            
             business_validation_result = ExcelService._validate_business_rules(valid_rows, user.company, audit_log)
             valid_rows = business_validation_result['valid_rows']
             error_count += business_validation_result['error_count']
-            
-            logger.info(f"Business validation completed in {(timezone.now() - business_validation_start).total_seconds():.2f}s")
             
             # Update audit log
             audit_log.accepted_rows = len(valid_rows)
@@ -818,14 +792,12 @@ class ExcelService:
         created_count = 0
         updated_count = 0
         
-        logger.info(f"Starting to create historical sales records for {len(valid_rows)} rows")
+
         
         try:
             with transaction.atomic():
                 for row_index, row_data in enumerate(valid_rows):
                     try:
-                        logger.info(f"Processing row {row_index + 1}: {row_data}")
-                        
                         # Get or create customer - handle empty customers and NaN values
                         customer = None
                         customer_name = row_data.get('customer', '')
@@ -835,9 +807,6 @@ class ExcelService:
                                 customer_name__iexact=str(customer_name).strip(),
                                 defaults={'customer_name': str(customer_name).strip()}
                             )
-                            logger.info(f"Customer: {customer} (created: {customer_created})")
-                        else:
-                            logger.info("Customer: None (empty, NaN or missing customer)")
                         # For empty or NaN customer, leave as None (allowed by model)
                         # This allows for item-only sales data without specific customer attribution
                         
@@ -856,7 +825,6 @@ class ExcelService:
                                 'item_units': {'bag': 1, 'pcs': 1, 'kg': 1}  
                             }
                         )
-                        logger.info(f"Item: {item} (created: {item_created})")
                         
                         # Prepare values for database insertion (handle None/empty values and NaN)
                         invoice_value = row_data.get('invoice_number', '')
@@ -867,12 +835,9 @@ class ExcelService:
                         rate = row_data['rate'] if row_data['rate'] is not None else None
                         total_value = row_data['total_value'] if row_data['total_value'] is not None else None
                         
-                        logger.info(f"Prepared values - invoice_number: {invoice_number}, rate: {rate}, total_value: {total_value}")
-                        
                         # Handle duplicates - more comprehensive logic
                         existing_record = None
                         if invoice_number:
-                            logger.info(f"Checking for duplicates by invoice number: {invoice_number}")
                             # If there's an invoice number, check for duplicates by invoice + customer + item
                             existing_record = HistoricalSales.objects.filter(
                                 company=company,
@@ -881,7 +846,6 @@ class ExcelService:
                                 inv_no=invoice_number
                             ).first()
                         else:
-                            logger.info("Checking for duplicates by date (no invoice number)")
                             # For records without invoice numbers, check for duplicates by date + customer + item
                             # This prevents duplicate entries for the same item on the same date
                             existing_record = HistoricalSales.objects.filter(
@@ -893,7 +857,6 @@ class ExcelService:
                             ).first()
                         
                         if existing_record:
-                            logger.info(f"Found existing record: {existing_record.id}. Updating...")
                             # Update existing record (overwrite with new data)
                             existing_record.date = row_data['date']
                             existing_record.qty = row_data['quantity']
@@ -902,9 +865,7 @@ class ExcelService:
                             existing_record.total_value = total_value
                             existing_record.save()
                             updated_count += 1
-                            logger.info(f"Updated existing record: {existing_record.id}")
                         else:
-                            logger.info("No existing record found. Creating new record...")
                             
                             # Prepare creation data
                             create_data = {
@@ -919,12 +880,9 @@ class ExcelService:
                                 'total_value': total_value  # Can be None
                             }
                             
-                            logger.info(f"Creating new record with data: {create_data}")
-                            
                             # Create new record - this will work for all cases now
                             new_record = HistoricalSales.objects.create(**create_data)
                             created_count += 1
-                            logger.info(f"Successfully created new record with ID: {new_record.id}")
                             
                     except Exception as e:
                         logger.error(f"Error processing row {row_index + 1}: {e}")

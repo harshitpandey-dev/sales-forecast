@@ -121,8 +121,6 @@ class FileUploadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        logger.info(f"Upload request received. Files: {list(request.FILES.keys())}")
-        
         if 'file' not in request.FILES:
             logger.warning("No file provided in upload request")
             return Response({
@@ -130,7 +128,6 @@ class FileUploadView(APIView):
             }, status=status.HTTP_400_BAD_REQUEST)
 
         file = request.FILES['file']
-        logger.info(f"File received: {file.name}, size: {file.size}, content_type: {file.content_type}")
         
         # Validate file type
         if not file.name.endswith(('.xlsx', '.xls')):
@@ -141,16 +138,12 @@ class FileUploadView(APIView):
 
         try:
             # Parse the uploaded file using enhanced Excel service
-            logger.info("Starting file parsing with ExcelService")
             parse_result = ExcelService.parse_uploaded_file(file, request.user)
-            logger.info(f"Parse result: {parse_result.get('success', False)}")
             
             if not parse_result['success']:
                 logger.warning(f"Parse failed: {parse_result.get('error', 'Unknown error')}")
                 return Response(parse_result, status=status.HTTP_400_BAD_REQUEST)
 
-            # Return comprehensive summary
-            logger.info("File parsed successfully")
             return Response(parse_result, status=status.HTTP_201_CREATED)
 
         except Exception as e:

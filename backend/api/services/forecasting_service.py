@@ -51,10 +51,6 @@ class ForecastingService:
         # Convert to kg: quantity * (kg per unit)
         qty_in_kg = float(quantity * conversion_ratio)
         
-        # Log conversion for debugging (only for significant conversions)
-        if conversion_ratio != 1:
-            logger.debug(f"Unit conversion: {quantity} {unit} = {qty_in_kg} kg (ratio: {conversion_ratio})")
-        
         return qty_in_kg
         
     def generate_forecasts(self, months_to_forecast=3, run_month=None):
@@ -82,8 +78,6 @@ class ForecastingService:
         Returns:
             dict: Results summary with counts and statistics
         """
-        logger.info(f"Starting forecast generation for company {self.company.name}")
-        
         # Set generation metadata
         if run_month is None:
             run_month = timezone.now().date().replace(day=1)
@@ -120,8 +114,6 @@ class ForecastingService:
         total_regression = item_regression_forecasts + customer_regression_forecasts
         total_cold_start = item_cold_start_forecasts + customer_cold_start_forecasts
         
-        logger.info(f"Forecast generation completed. Created {total_forecasts} forecasts ({total_regression} regression, {total_cold_start} cold-start)")
-        
         return {
             'success': True,
             'message': f'Successfully generated item and customer forecasts',
@@ -134,7 +126,6 @@ class ForecastingService:
             'generation_month': run_month
         }
     
-
     def _get_monthly_aggregated_data(self):
         """
         Aggregate historical sales data by month for forecasting
@@ -249,7 +240,6 @@ class ForecastingService:
         cold_start_forecasts = 0
         
         if monthly_data.empty:
-            logger.info("No data available for item forecasts")
             return forecasts_created, regression_forecasts, cold_start_forecasts
         
         # Data is already aggregated by item and month (includes null customer data)
@@ -312,7 +302,6 @@ class ForecastingService:
         cold_start_forecasts = 0
         
         if monthly_data.empty:
-            logger.info("No customer data available for customer forecasts")
             return forecasts_created, regression_forecasts, cold_start_forecasts
         
         item_customer_combinations = monthly_data.groupby(['item_id', 'customer_id']).size().reset_index()
@@ -575,7 +564,6 @@ class ForecastingService:
                 history_months_used=forecast_data['history_months_used'],
                 is_edited_by_user=False
             )
-            logger.debug(f"Saved item forecast: {item.item_name} for {forecast_data['forecast_month']}")
         except Item.DoesNotExist:
             logger.error(f"Item not found: {forecast_data.get('item_id')}")
         except Exception as e:
@@ -605,7 +593,6 @@ class ForecastingService:
                 history_months_used=forecast_data['history_months_used'],
                 is_edited_by_user=False
             )
-            logger.debug(f"Saved customer forecast: {customer.customer_name} - {item.item_name} for {forecast_data['forecast_month']}")
         except Item.DoesNotExist:
             logger.error(f"Item not found: {forecast_data.get('item_id')}")
         except Customer.DoesNotExist:
@@ -690,8 +677,6 @@ class ForecastingService:
             item_forecast.is_edited_by_user = True
             item_forecast.edited_by = user
             item_forecast.save()
-            
-            logger.info(f"Updated item forecast {forecast_id} by user {user.username}")
             
             return {
                 'success': True,
