@@ -51,10 +51,7 @@ interface Filters {
   search: string;
   customer: string;
   item: string;
-  dateRange: {
-    start: Date | null;
-    end: Date | null;
-  };
+  dateRange: [Date | null, Date | null];
 }
 
 interface EditedRecord {
@@ -133,7 +130,7 @@ export default function DataHistoryPage() {
     search: "",
     customer: "all",
     item: "all",
-    dateRange: { start: null, end: null },
+    dateRange: [null, null],
   });
 
   const [debouncedSearch] = useDebouncedValue(filters.search, 800);
@@ -180,13 +177,13 @@ export default function DataHistoryPage() {
       if (filters.item !== "all") {
         apiFilters.item = filters.item;
       }
-      if (filters.dateRange.start) {
-        apiFilters.start_date = filters.dateRange.start
+      if (filters.dateRange[0]) {
+        apiFilters.start_date = filters.dateRange[0]
           .toISOString()
           .split("T")[0];
       }
-      if (filters.dateRange.end) {
-        apiFilters.end_date = filters.dateRange.end.toISOString().split("T")[0];
+      if (filters.dateRange[1]) {
+        apiFilters.end_date = filters.dateRange[1].toISOString().split("T")[0];
       }
 
       const salesData = await dataHistoryService.getHistoricalSales(apiFilters);
@@ -308,23 +305,17 @@ export default function DataHistoryPage() {
             }
 
             // Date range filter
-            if (filters.dateRange.start || filters.dateRange.end) {
+            if (filters.dateRange[0] || filters.dateRange[1]) {
               try {
                 const recordDate = new Date(record.date);
                 if (isNaN(recordDate.getTime())) {
                   return false; // Invalid date
                 }
 
-                if (
-                  filters.dateRange.start &&
-                  recordDate < filters.dateRange.start
-                ) {
+                if (filters.dateRange[0] && recordDate < filters.dateRange[0]) {
                   return false;
                 }
-                if (
-                  filters.dateRange.end &&
-                  recordDate > filters.dateRange.end
-                ) {
+                if (filters.dateRange[1] && recordDate > filters.dateRange[1]) {
                   return false;
                 }
               } catch (error) {
@@ -681,7 +672,7 @@ export default function DataHistoryPage() {
       search: "",
       customer: "all",
       item: "all",
-      dateRange: { start: null, end: null },
+      dateRange: [null, null],
     });
     setFilterOpened(false);
   };
@@ -770,9 +761,12 @@ export default function DataHistoryPage() {
               opened={filterOpened}
               onChange={setFilterOpened}
               position="bottom-end"
-              width={400}
+              width={360}
               shadow="md"
               withArrow
+              closeOnClickOutside={false}
+              closeOnEscape={true}
+              trapFocus
             >
               <Popover.Target>
                 <Button
@@ -837,33 +831,32 @@ export default function DataHistoryPage() {
                     }
                   />
 
-                  <DatePickerInput
-                    label="Start Date"
-                    placeholder="Start date"
-                    value={filters.dateRange.start}
-                    onChange={(value) =>
-                      setFilters((prev) => ({
-                        ...prev,
-                        dateRange: { ...prev.dateRange, start: value },
-                      }))
-                    }
-                  />
+                  <Box onClick={(e) => e.stopPropagation()}>
+                    <DatePickerInput
+                      type="range"
+                      label="Date Range"
+                      placeholder="Select date range"
+                      value={filters.dateRange}
+                      onChange={(value) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          dateRange: value || [null, null],
+                        }))
+                      }
+                      clearable
+                    />
+                  </Box>
 
-                  <DatePickerInput
-                    label="End Date"
-                    placeholder="End date"
-                    value={filters.dateRange.end}
-                    onChange={(value) =>
-                      setFilters((prev) => ({
-                        ...prev,
-                        dateRange: { ...prev.dateRange, end: value },
-                      }))
-                    }
-                  />
-
-                  <Group justify="flex-end">
+                  <Group justify="space-between">
                     <Button variant="subtle" size="xs" onClick={resetFilters}>
                       Reset
+                    </Button>
+                    <Button
+                      variant="filled"
+                      size="xs"
+                      onClick={() => setFilterOpened(false)}
+                    >
+                      Apply Filters
                     </Button>
                   </Group>
                 </Stack>
