@@ -369,6 +369,7 @@ export function RenderTable({
                         maxWidth: "100px",
                         cursor:
                           isForecast && isEditable ? "pointer" : "default",
+                        position: "relative",
                       }}
                     >
                       <div style={{ padding: "4px", textAlign: "right" }}>
@@ -394,7 +395,7 @@ export function RenderTable({
                               if (onCellEdit) {
                                 onCellEdit(
                                   row,
-                                  month.key,
+                                  `forecast_${month.key}`,
                                   Math.round(editingCell.value)
                                 );
                               }
@@ -405,7 +406,7 @@ export function RenderTable({
                                 if (onCellEdit) {
                                   onCellEdit(
                                     row,
-                                    month.key,
+                                    `forecast_${month.key}`,
                                     Math.round(editingCell.value)
                                   );
                                 }

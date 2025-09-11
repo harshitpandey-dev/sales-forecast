@@ -104,7 +104,7 @@ export default function ForecastsPage() {
     )
   ).sort();
 
-  // Handle cell edit for forecast data - currently disabled as per new requirements
+  // Handle cell edit for forecast data
   const handleCellEdit = async (row: any, field: string, value: number) => {
     try {
       // Only handle editing for forecast fields
@@ -114,7 +114,7 @@ export default function ForecastsPage() {
 
       // Extract month from field name (format: forecast_2024-01)
       const month = field.replace("forecast_", "");
-      const itemName = row.item?.item_name;
+      const itemName = row.name; // Use row.name for item name
 
       // Find the corresponding ItemForecast record
       const itemForecast = itemForecasts.find(
@@ -216,8 +216,6 @@ export default function ForecastsPage() {
 
     return Object.values(itemData);
   }, [itemForecasts]);
-
-  console.log({ itemTableData });
 
   // Process data for customer table - shows item requirements for each customer
   const customerTableData = useMemo(() => {
