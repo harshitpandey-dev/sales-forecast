@@ -217,10 +217,7 @@ class Migration(migrations.Migration):
             model_name='itemforecast',
             index=models.Index(fields=['generation_month'], name='item_foreca_generat_f2682d_idx'),
         ),
-        migrations.AddConstraint(
-            model_name='itemforecast',
-            constraint=models.UniqueConstraint(fields=('company', 'item', 'forecast_month', 'generation_month'), name='unique_item_forecast_per_month_generation'),
-        ),
+
         migrations.AlterUniqueTogether(
             name='item',
             unique_together={('company', 'item_name')},
@@ -257,10 +254,7 @@ class Migration(migrations.Migration):
             model_name='customerforecast',
             index=models.Index(fields=['generation_month'], name='customer_fo_generat_c1ae41_idx'),
         ),
-        migrations.AddConstraint(
-            model_name='customerforecast',
-            constraint=models.UniqueConstraint(fields=('company', 'customer', 'item', 'forecast_month', 'generation_month'), name='unique_customer_forecast_per_month_generation'),
-        ),
+
         migrations.AlterUniqueTogether(
             name='customer',
             unique_together={('company', 'customer_name')},

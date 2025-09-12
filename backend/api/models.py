@@ -118,12 +118,6 @@ class ItemForecast(models.Model):
 
     class Meta:
         db_table = 'item_forecasts'
-        constraints = [
-            models.UniqueConstraint(
-                fields=["company", "item", "forecast_month", "generation_month"],
-                name="unique_item_forecast_per_month_generation"
-            )
-        ]
         indexes = [
             models.Index(fields=['company', 'forecast_month']),
             models.Index(fields=['item', 'forecast_month']),
@@ -165,12 +159,6 @@ class CustomerForecast(models.Model):
 
     class Meta:
         db_table = 'customer_forecasts'
-        constraints = [
-            models.UniqueConstraint(
-                fields=["company", "customer", "item", "forecast_month", "generation_month"],
-                name="unique_customer_forecast_per_month_generation"
-            )
-        ]
         indexes = [
             models.Index(fields=['company', 'forecast_month']),
             models.Index(fields=['item', 'forecast_month']),
