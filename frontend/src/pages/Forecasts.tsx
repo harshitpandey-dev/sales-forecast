@@ -203,7 +203,13 @@ export default function ForecastsPage() {
           unit: "kg",
           total_forecast: 0,
           id: forecast.id,
+          userEditedFields: {}, // Track which forecast fields are user-edited
         };
+      }
+
+      // Ensure userEditedFields exists even if item was created from historical data
+      if (!itemData[item].userEditedFields) {
+        itemData[item].userEditedFields = {};
       }
 
       if (!itemData[item][`forecast_${month}`]) {
@@ -212,6 +218,11 @@ export default function ForecastsPage() {
 
       itemData[item][`forecast_${month}`] = forecast.final_quantity || 0;
       itemData[item].total_forecast += forecast.final_quantity || 0;
+
+      // Track if this forecast month is user-edited
+      if (forecast.is_edited_by_user) {
+        itemData[item].userEditedFields[`forecast_${month}`] = true;
+      }
     });
 
     return Object.values(itemData);

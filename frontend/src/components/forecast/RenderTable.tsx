@@ -476,6 +476,10 @@ export function RenderTable({
                   const displayValue =
                     month.type === "forecast" ? forecastValue : actualValue;
                   const isForecast = month.type === "forecast";
+                  const isUserEdited =
+                    isForecast &&
+                    isItemTable &&
+                    row.userEditedFields?.[`forecast_${month.key}`];
 
                   return (
                     <Table.Td
@@ -491,7 +495,11 @@ export function RenderTable({
                       }}
                       style={{
                         border: "1px solid #dee2e6",
-                        backgroundColor: isForecast ? "#f0f7ff" : undefined,
+                        backgroundColor: isUserEdited
+                          ? "#fff7ed" // Light orange background for user-edited cells
+                          : isForecast
+                          ? "#f0f7ff"
+                          : undefined,
                         minWidth: "100px",
                         maxWidth: "100px",
                         cursor:
@@ -551,7 +559,13 @@ export function RenderTable({
                           <Text
                             size="sm"
                             fw={isForecast ? 600 : 400}
-                            c={isForecast ? "blue.8" : "dark"}
+                            c={
+                              isUserEdited
+                                ? "orange.8"
+                                : isForecast
+                                ? "blue.8"
+                                : "dark"
+                            }
                           >
                             {displayValue.toLocaleString()}
                           </Text>
