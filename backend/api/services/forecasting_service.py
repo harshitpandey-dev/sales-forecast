@@ -261,14 +261,18 @@ class ForecastingService:
         # Get unique combinations based on forecast type
         if forecast_type == 'item':
             unique_combinations = monthly_data[groupby_cols].drop_duplicates()
-            filter_func = lambda row, data: data['item_id'] == row['item_id']
         else:  # customer
             unique_combinations = monthly_data.groupby(groupby_cols).size().reset_index()
-            filter_func = lambda row, data: (data['item_id'] == row['item_id']) & (data['customer_id'] == row['customer_id'])
         
         for _, combination_row in unique_combinations.iterrows():
             # Get data for this specific combination
-            combination_data = monthly_data[filter_func(combination_row, monthly_data)].sort_values('month_year')
+            if forecast_type == 'item':
+                combination_data = monthly_data[monthly_data['item_id'] == combination_row['item_id']].sort_values('month_year')
+            else:  # customer
+                combination_data = monthly_data[
+                    (monthly_data['item_id'] == combination_row['item_id']) & 
+                    (monthly_data['customer_id'] == combination_row['customer_id'])
+                ].sort_values('month_year')
             
             item_id = combination_row['item_id']
             customer_id = combination_row.get('customer_id')
@@ -498,6 +502,22 @@ class ForecastingService:
             
         return queryset
 
+    def get_item_forecast_results(self, generation_batch_id=None, filters=None):
+        """Get item forecast results"""
+        return self._get_forecast_results(
+            ItemForecast, generation_batch_id, filters,
+            select_related=['item'], 
+            order_by=['item__item_name', 'forecast_month']
+        )
+
+    def get_customer_forecast_results(self, generation_batch_id=None, filters=None):
+        """Get customer forecast results"""
+        return self._get_forecast_results(
+            CustomerForecast, generation_batch_id, filters,
+            select_related=['item', 'customer'],
+            order_by=['customer__customer_name', 'item__item_name', 'forecast_month']
+        )
+
     def update_item_forecast(self, forecast_id, edited_quantity, user):
         """
         Update item forecast with user-edited quantity
@@ -516,7 +536,7 @@ class ForecastingService:
                 company=self.company
             )
             
-            # Update the forecast
+            # Update the forecast - only edit edited_quantity, never predicted_quantity
             item_forecast.edited_quantity = edited_quantity
             item_forecast.is_edited_by_user = True
             item_forecast.edited_by = user
@@ -537,6 +557,50 @@ class ForecastingService:
             }
         except Exception as e:
             logger.error(f"Error updating item forecast {forecast_id}: {e}")
+            return {
+                'success': False,
+                'message': f'Error updating forecast: {str(e)}'
+            }
+
+    def update_customer_forecast(self, forecast_id, edited_quantity, user):
+        """
+        Update customer forecast with user-edited quantity (currently not used but structured for future)
+        
+        Args:
+            forecast_id (int): CustomerForecast ID to update
+            edited_quantity (int): New quantity value
+            user (User): User making the edit
+            
+        Returns:
+            dict: Update result
+        """
+        try:
+            customer_forecast = CustomerForecast.objects.get(
+                id=forecast_id, 
+                company=self.company
+            )
+            
+            # Update the forecast - only edit edited_quantity, never predicted_quantity
+            customer_forecast.edited_quantity = edited_quantity
+            customer_forecast.is_edited_by_user = True
+            customer_forecast.edited_by = user
+            customer_forecast.save()
+            
+            return {
+                'success': True,
+                'message': 'Customer forecast updated successfully',
+                'forecast_id': forecast_id,
+                'edited_quantity': edited_quantity
+            }
+            
+        except CustomerForecast.DoesNotExist:
+            logger.error(f"Customer forecast not found: {forecast_id}")
+            return {
+                'success': False,
+                'message': 'Customer forecast not found'
+            }
+        except Exception as e:
+            logger.error(f"Error updating customer forecast {forecast_id}: {e}")
             return {
                 'success': False,
                 'message': f'Error updating forecast: {str(e)}'
