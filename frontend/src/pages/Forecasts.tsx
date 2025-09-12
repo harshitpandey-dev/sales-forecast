@@ -246,6 +246,7 @@ export default function ForecastsPage() {
             customer: record?.customer.customer_name,
             total_forecast: 0,
             unit: "kg",
+            items: [], // Initialize items array
           };
         }
         if (!customerData[record?.customer.customer_name][month]) {
@@ -260,6 +261,12 @@ export default function ForecastsPage() {
       }
     });
 
+    // Track items with monthly breakdowns for each customer
+    const customerItemForecasts: Record<
+      string,
+      Record<string, Record<string, number>>
+    > = {};
+
     // Process customer forecast data (filtered by selected item)
     customerForecasts.forEach((forecast) => {
       if (!forecast?.customer_name || !forecast?.forecast_month) return;
@@ -273,12 +280,14 @@ export default function ForecastsPage() {
 
       const customer = forecast.customer_name;
       const month = forecast.forecast_month.substring(0, 7);
+      const item = forecast.item_name;
 
       if (!customerData[customer]) {
         customerData[customer] = {
           customer: customer,
           total_forecast: 0,
           unit: "kg",
+          items: [],
         };
       }
 
@@ -289,9 +298,52 @@ export default function ForecastsPage() {
       customerData[customer][`forecast_${month}`] +=
         forecast.final_quantity || 0;
       customerData[customer].total_forecast += forecast.final_quantity || 0;
+
+      // Track item monthly breakdowns for this customer
+      if (!customerItemForecasts[customer]) {
+        customerItemForecasts[customer] = {};
+      }
+      if (!customerItemForecasts[customer][item]) {
+        customerItemForecasts[customer][item] = {};
+      }
+      if (!customerItemForecasts[customer][item][month]) {
+        customerItemForecasts[customer][item][month] = 0;
+      }
+      customerItemForecasts[customer][item][month] +=
+        forecast.final_quantity || 0;
     });
 
-    return Object.values(customerData);
+    // Add items with monthly breakdowns to each customer
+    Object.keys(customerData).forEach((customerName) => {
+      if (customerItemForecasts[customerName]) {
+        const itemsWithMonthlyData = Object.entries(
+          customerItemForecasts[customerName]
+        )
+          .map(([itemName, monthlyData]) => {
+            const totalQuantity = Object.values(monthlyData).reduce(
+              (sum, qty) => sum + qty,
+              0
+            );
+            if (totalQuantity <= 0) return null;
+
+            return {
+              name: itemName,
+              quantity: Math.round(totalQuantity),
+              unit: "kg",
+              monthlyBreakdown: monthlyData,
+            };
+          })
+          .filter((item) => item !== null)
+          .sort((a, b) => a!.name.localeCompare(b!.name));
+
+        customerData[customerName].items = itemsWithMonthlyData;
+      }
+    });
+
+    // Filter out customers with N/A names and return the data
+    return Object.values(customerData).filter(
+      (customer: any) => customer.customer && customer.customer !== "N/A"
+    );
   }, [customerForecasts, selectedItemForCustomerRequirements]);
 
   // Component for Items Forecast Table

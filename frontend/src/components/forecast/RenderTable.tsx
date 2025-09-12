@@ -10,11 +10,13 @@ import {
   Badge,
   Table,
   ScrollArea,
+  Modal,
 } from "@mantine/core";
 import {
   IconChevronUp,
   IconChevronDown,
   IconSearch,
+  IconArrowsMaximize,
 } from "@tabler/icons-react";
 
 // Simple date formatter function
@@ -65,6 +67,17 @@ export function RenderTable({
     rowId: string;
     columnKey: string;
     value: number;
+  } | null>(null);
+
+  const [modalOpened, setModalOpened] = useState(false);
+  const [selectedCustomer, setSelectedCustomer] = useState<{
+    name: string;
+    items: Array<{
+      name: string;
+      quantity: number;
+      unit: string;
+      monthlyBreakdown?: Record<string, number>;
+    }>;
   } | null>(null);
 
   const handleSort = (field: string) => {
@@ -175,6 +188,7 @@ export function RenderTable({
 
   const stickyLeftOffset = 200;
   const unitColumnWidth = 80;
+  const itemsColumnWidth = isItemTable ? 0 : 200; // Only for customer tables
   const months = generateMonths();
 
   return (
@@ -196,7 +210,10 @@ export function RenderTable({
           style={{
             fontSize: "12px",
             minWidth: `${
-              stickyLeftOffset + unitColumnWidth + months.length * 100
+              stickyLeftOffset +
+              unitColumnWidth +
+              itemsColumnWidth +
+              months.length * 100
             }px`,
           }}
           stickyHeader
@@ -262,6 +279,28 @@ export function RenderTable({
                   </Text>
                 </div>
               </Table.Th>
+
+              {/* Items Column - Only for customer tables */}
+              {!isItemTable && (
+                <Table.Th
+                  style={{
+                    border: "1px solid #dee2e6",
+                    backgroundColor: "#f8f9fa",
+                    position: "sticky",
+                    left: `${stickyLeftOffset + unitColumnWidth}px`,
+                    zIndex: 20,
+                    minWidth: `${itemsColumnWidth}px`,
+                    maxWidth: `${itemsColumnWidth}px`,
+                    padding: 0,
+                  }}
+                >
+                  <div style={{ padding: "8px", textAlign: "center" }}>
+                    <Text fw={600} size="sm">
+                      Items
+                    </Text>
+                  </div>
+                </Table.Th>
+              )}
 
               {/* Month Columns */}
               {months.map((month) => (
@@ -345,6 +384,90 @@ export function RenderTable({
                     </Text>
                   </div>
                 </Table.Td>
+
+                {/* Items Column - Only for customer tables */}
+                {!isItemTable && (
+                  <Table.Td
+                    style={{
+                      border: "1px solid #dee2e6",
+                      position: "sticky",
+                      left: `${stickyLeftOffset + unitColumnWidth}px`,
+                      backgroundColor: index % 2 === 0 ? "#ffffff" : "#f8f9fa",
+                      zIndex: 5,
+                      minWidth: `${itemsColumnWidth}px`,
+                      maxWidth: `${itemsColumnWidth}px`,
+                      padding: 0,
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: "4px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <div
+                        style={{
+                          flex: 1,
+                          overflow: "hidden",
+                          marginRight: "4px",
+                        }}
+                      >
+                        {row.items && row.items.length > 0 ? (
+                          <Stack gap={2}>
+                            {row.items
+                              .slice(0, 2)
+                              .map((item: any, itemIndex: number) => (
+                                <Text
+                                  key={itemIndex}
+                                  size="xs"
+                                  c="dark"
+                                  fw={500}
+                                  style={{
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                    marginBottom: 4,
+                                  }}
+                                >
+                                  {item.name} - {item.quantity.toLocaleString()}
+                                </Text>
+                              ))}
+                            {row.items.length > 2 && (
+                              <Text
+                                size="xs"
+                                c="dimmed"
+                                style={{ fontStyle: "italic" }}
+                              >
+                                +{row.items.length - 2} more...
+                              </Text>
+                            )}
+                          </Stack>
+                        ) : (
+                          <Text size="xs" c="dimmed">
+                            No items
+                          </Text>
+                        )}
+                      </div>
+                      {row.items && row.items.length > 0 && (
+                        <ActionIcon
+                          size="sm"
+                          variant="subtle"
+                          onClick={() => {
+                            setSelectedCustomer({
+                              name: row.customer,
+                              items: row.items,
+                            });
+                            setModalOpened(true);
+                          }}
+                        >
+                          <IconArrowsMaximize size={14} />
+                        </ActionIcon>
+                      )}
+                    </div>
+                  </Table.Td>
+                )}
 
                 {/* Month Data Columns */}
                 {months.map((month) => {
@@ -430,9 +553,7 @@ export function RenderTable({
                             fw={isForecast ? 600 : 400}
                             c={isForecast ? "blue.8" : "dark"}
                           >
-                            {displayValue > 0
-                              ? displayValue.toLocaleString()
-                              : ""}
+                            {displayValue.toLocaleString()}
                           </Text>
                         )}
                       </div>
@@ -444,6 +565,86 @@ export function RenderTable({
           </Table.Tbody>
         </Table>
       </ScrollArea>
+
+      {/* Items Distribution Modal */}
+      <Modal
+        opened={modalOpened}
+        onClose={() => setModalOpened(false)}
+        title={`Item distribution for ${selectedCustomer?.name || ""}`}
+        size="xl"
+        scrollAreaComponent={ScrollArea.Autosize}
+        centered
+      >
+        {selectedCustomer?.items && selectedCustomer.items.length > 0 ? (
+          <ScrollArea>
+            <Table striped highlightOnHover>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Item</Table.Th>
+                  {months.map((month) =>
+                    month.type === "forecast" ? (
+                      <Table.Th key={month.key}>{month.label}</Table.Th>
+                    ) : (
+                      <></>
+                    )
+                  )}
+                  <Table.Th>Total</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {selectedCustomer.items.map((item: any, index: number) => {
+                  const monthlyData = item.monthlyBreakdown || {};
+                  const months = Object.keys(monthlyData).sort();
+                  const month1 = months[0]
+                    ? Math.round(monthlyData[months[0]])
+                    : 0;
+                  const month2 = months[1]
+                    ? Math.round(monthlyData[months[1]])
+                    : 0;
+                  const month3 = months[2]
+                    ? Math.round(monthlyData[months[2]])
+                    : 0;
+                  const total = item.quantity;
+
+                  return (
+                    <Table.Tr key={index}>
+                      <Table.Td>
+                        <Text size="sm" fw={500}>
+                          {item.name}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" ta="right">
+                          {month1 > 0 ? `${month1.toLocaleString()} kg` : "-"}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" ta="right">
+                          {month2 > 0 ? `${month2.toLocaleString()} kg` : "-"}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" ta="right">
+                          {month3 > 0 ? `${month3.toLocaleString()} kg` : "-"}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" fw={600} ta="right">
+                          {total.toLocaleString()} kg
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  );
+                })}
+              </Table.Tbody>
+            </Table>
+          </ScrollArea>
+        ) : (
+          <Text size="sm" c="dimmed" ta="center" p="xl">
+            No items found for this customer
+          </Text>
+        )}
+      </Modal>
     </Stack>
   );
 }
