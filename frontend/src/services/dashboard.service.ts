@@ -248,15 +248,13 @@ class DashboardService {
         }>(nextUrl);
 
         const data: any = response.data || response;
+
         const results = data.results || [];
         allSales.push(...results);
 
-        // Update nextUrl for pagination
         nextUrl = data.next;
-        if (nextUrl && nextUrl.startsWith("http")) {
-          // Extract only the path part if it's a full URL
-          const urlObj: URL = new URL(nextUrl);
-          nextUrl = urlObj.pathname + urlObj.search;
+        if (nextUrl?.startsWith("/api/")) {
+          nextUrl = nextUrl.substring(4);
         }
       } catch (error) {
         console.error(`Error fetching page from ${nextUrl}:`, error);
@@ -299,12 +297,9 @@ class DashboardService {
 
         allSales.push(...filteredResults);
 
-        // Update nextUrl for pagination
         nextUrl = data.next;
-        if (nextUrl && nextUrl.startsWith("http")) {
-          // Extract only the path part if it's a full URL
-          const urlObj: URL = new URL(nextUrl);
-          nextUrl = urlObj.pathname + urlObj.search;
+        if (nextUrl?.startsWith("/api/")) {
+          nextUrl = nextUrl.substring(4);
         }
       } catch (error) {
         console.error(`Error fetching filtered page from ${nextUrl}:`, error);

@@ -423,6 +423,7 @@ export default function ForecastsPage() {
   };
 
   const refreshForecasts = async (forecastGenerationId: string) => {
+    if (!forecastGenerationId) return;
     try {
       const [forecastResults] = await Promise.all([
         forecastService.getForecastsByGenerationId(forecastGenerationId),
