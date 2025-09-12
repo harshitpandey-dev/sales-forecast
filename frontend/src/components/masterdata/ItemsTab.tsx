@@ -474,7 +474,9 @@ export default function ItemsTab({}: ItemsTabProps) {
                         {getSortIcon("item_name")}
                       </Group>
                     </Table.Th>
-                    <Table.Th>Units</Table.Th>
+                    <Table.Th>Kg</Table.Th>
+                    <Table.Th>Bag</Table.Th>
+                    <Table.Th>Piece</Table.Th>
                     <Table.Th
                       style={{ cursor: "pointer", userSelect: "none" }}
                       onClick={() => handleSort("created_at")}
@@ -493,24 +495,15 @@ export default function ItemsTab({}: ItemsTabProps) {
                       <Table.Td>
                         <Text fw={400}>{item.item_name}</Text>
                       </Table.Td>
-                      <Table.Td>
-                        <Group gap="xs">
-                          {item.item_units &&
-                          Object.keys(item.item_units).length > 0 ? (
-                            Object.entries(item.item_units).map(
-                              ([unit, value]) => (
-                                <Badge key={unit} variant="light" size="sm">
-                                  {unit}: {value}
-                                </Badge>
-                              )
-                            )
-                          ) : (
-                            <Text size="sm" c="dimmed">
-                              No units
-                            </Text>
-                          )}
-                        </Group>
-                      </Table.Td>
+
+                      {Object.keys(item.item_units).length > 0 ? (
+                        Object.entries(item.item_units).map(([unit, value]) => (
+                          <Table.Td>{value}</Table.Td>
+                        ))
+                      ) : (
+                        <>-</>
+                      )}
+
                       <Table.Td>
                         <Text size="sm" c="dimmed">
                           {new Date(item.created_at).toLocaleDateString()}
