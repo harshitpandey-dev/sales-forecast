@@ -24,6 +24,211 @@ from ..models import (
 logger = logging.getLogger(__name__)
 
 
+class ValidationResult:
+    """Helper class to encapsulate validation results"""
+    def __init__(self):
+        self.errors = []
+        self.data = {}
+        
+    def add_error(self, error):
+        """Add an error to the validation result"""
+        self.errors.append(error)
+        
+    def add_data(self, key, value):
+        """Add validated data to the result"""
+        self.data[key] = value
+        
+    def is_valid(self):
+        """Check if validation passed (no errors)"""
+        return len(self.errors) == 0
+        
+    def get_result_dict(self):
+        """Get result in the expected format"""
+        return {
+            'valid': self.is_valid(),
+            'errors': self.errors,
+            'data': self.data
+        }
+
+
+class ExcelFormattingUtils:
+    """Utility class for common Excel formatting operations"""
+    
+    @staticmethod
+    def get_header_style():
+        """Get standard header formatting style"""
+        return {
+            'font': Font(bold=True, color='FFFFFF'),
+            'fill': PatternFill(start_color='366092', end_color='366092', fill_type='solid'),
+            'alignment': Alignment(horizontal='center', vertical='center')
+        }
+    
+    @staticmethod
+    def get_error_header_style():
+        """Get error report header formatting style"""
+        return {
+            'font': Font(bold=True, color='FFFFFF'),
+            'fill': PatternFill(start_color='DC3545', end_color='DC3545', fill_type='solid'),
+            'alignment': Alignment(horizontal='center', vertical='center')
+        }
+    
+    @staticmethod
+    def apply_header_formatting(worksheet, start_col, end_col, row=1, style_type='standard'):
+        """Apply header formatting to a range of cells"""
+        style = ExcelFormattingUtils.get_header_style() if style_type == 'standard' else ExcelFormattingUtils.get_error_header_style()
+        
+        for col_num in range(start_col, end_col + 1):
+            cell = worksheet.cell(row=row, column=col_num)
+            cell.font = style['font']
+            cell.fill = style['fill']
+            cell.alignment = style['alignment']
+    
+    @staticmethod
+    def set_column_widths(worksheet, widths):
+        """Set column widths for a worksheet"""
+        for col_num, width in enumerate(widths, 1):
+            worksheet.column_dimensions[openpyxl.utils.get_column_letter(col_num)].width = width
+    
+    @staticmethod
+    def auto_adjust_column_widths(worksheet, max_width=50):
+        """Auto-adjust column widths based on content"""
+        for col in worksheet.columns:
+            max_length = 0
+            column = col[0].column_letter
+            for cell in col:
+                try:
+                    if len(str(cell.value)) > max_length:
+                        max_length = len(str(cell.value))
+                except:
+                    pass
+            adjusted_width = min(max_length + 2, max_width)
+            worksheet.column_dimensions[column].width = adjusted_width
+
+
+class ValidationHelpers:
+    """Helper methods for common validation operations"""
+    
+    @staticmethod
+    def parse_date_value(date_input):
+        """Parse date from various input formats"""
+        if pd.isna(date_input) or str(date_input).strip() == '':
+            return None
+            
+        # Handle datetime/date objects
+        if isinstance(date_input, (datetime, date)):
+            return date_input.date() if isinstance(date_input, datetime) else date_input
+        
+        # Try parsing as string
+        try:
+            parsed_date = pd.to_datetime(str(date_input).strip(), errors='coerce')
+            if not pd.isna(parsed_date):
+                return parsed_date.date()
+        except Exception:
+            pass
+            
+        return None
+    
+    @staticmethod
+    def clean_string_value(value):
+        """Clean and normalize string values"""
+        if not value or pd.isna(value):
+            return ""
+        
+        # Remove extra spaces, normalize case
+        cleaned = ' '.join(str(value).strip().split())
+        return cleaned.title()  # Title case for better consistency
+    
+    @staticmethod
+    def is_empty_value(value):
+        """Check if value is empty, null, or NaN"""
+        return (pd.isna(value) or 
+                str(value).strip() == '' or 
+                str(value).strip().lower() in ['nan', 'null', 'none'])
+    
+    @staticmethod
+    def parse_numeric_value(value, value_type='decimal'):
+        """Parse numeric values with proper error handling"""
+        if ValidationHelpers.is_empty_value(value):
+            return None
+            
+        try:
+            if value_type == 'decimal':
+                return Decimal(str(value))
+            elif value_type == 'integer':
+                return int(round(float(str(value))))
+            else:
+                return float(str(value))
+        except (ValueError, InvalidOperation, TypeError):
+            raise ValueError(f"Invalid {value_type} format")
+
+
+class ErrorLoggingUtils:
+    """Utility methods for error logging operations"""
+    
+    @staticmethod
+    def log_validation_error(audit_log, row_number, errors, row_data):
+        """Create a validation error log entry"""
+        combined_errors = '; '.join(errors) if isinstance(errors, list) else errors
+        UploadErrorLog.objects.create(
+            upload_log=audit_log,
+            row_number=row_number,
+            error_reason=combined_errors,
+            row_data=ErrorLoggingUtils.clean_row_data_for_json(row_data)
+        )
+    
+    @staticmethod
+    def clean_row_data_for_json(row_data):
+        """Clean row data dictionary to make it JSON serializable"""
+        if isinstance(row_data, dict):
+            cleaned_data = {}
+            for key, value in row_data.items():
+                if pd.isna(value):
+                    cleaned_data[key] = None
+                elif hasattr(value, 'isoformat'):  # Handle datetime objects
+                    cleaned_data[key] = value.isoformat()
+                else:
+                    cleaned_data[key] = str(value) if value is not None else None
+            return cleaned_data
+        else:
+            # Handle pandas Series
+            return ErrorLoggingUtils.clean_row_data_for_json(row_data.to_dict())
+    
+    @staticmethod
+    def format_row_data_for_business_rules(row_data):
+        """Format row data for business rules error logging"""
+        return json.dumps({
+            'Date': str(row_data.get('date', '')),
+            'Invoice Number': row_data.get('invoice_number', ''),
+            'Customer': row_data.get('customer', ''),
+            'Item': row_data.get('item', ''),
+            'Quantity': str(row_data.get('quantity', '')),
+            'Unit': row_data.get('unit', ''),
+            'Rate': str(row_data.get('rate', '')),
+            'Total Value': str(row_data.get('total_value', ''))
+        }, default=str)
+
+
+class HttpResponseUtils:
+    """Utility methods for creating HTTP responses"""
+    
+    @staticmethod
+    def create_excel_response(content, filename):
+        """Create an Excel file HTTP response"""
+        response = HttpResponse(
+            content,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+    
+    @staticmethod
+    def create_csv_response(content, filename):
+        """Create a CSV file HTTP response"""
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
 class ExcelService:
     """Enhanced service for handling Excel file operations with comprehensive validation"""
     
@@ -108,37 +313,26 @@ class ExcelService:
         workbook.save(output)
         output.seek(0)
         
-        # Create HTTP response
-        response = HttpResponse(
-            output.getvalue(),
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        )
-        
+        # Create HTTP response using utility
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         filename = f"sales_data_template_{timestamp}.xlsx"
-        response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
-        return response
+        return HttpResponseUtils.create_excel_response(output.getvalue(), filename)
     
     @staticmethod
     def _format_headers(worksheet, headers):
         """Apply formatting and protection to header row"""
-        header_font = Font(bold=True, color='FFFFFF')
-        header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
-        center_alignment = Alignment(horizontal='center', vertical='center')
+        # Apply formatting using utility
+        ExcelFormattingUtils.apply_header_formatting(worksheet, 1, len(headers))
         
-        # Apply formatting to header row
-        for col_num, header in enumerate(headers, 1):
+        # Lock headers
+        for col_num in range(1, len(headers) + 1):
             cell = worksheet.cell(row=1, column=col_num)
-            cell.font = header_font
-            cell.fill = header_fill
-            cell.alignment = center_alignment
-            cell.protection = Protection(locked=True)  # Lock headers
+            cell.protection = Protection(locked=True)
             
-        # Adjust column widths
+        # Set column widths
         column_widths = [12, 15, 25, 30, 10, 8, 12, 15]
-        for col_num, width in enumerate(column_widths, 1):
-            worksheet.column_dimensions[openpyxl.utils.get_column_letter(col_num)].width = width
+        ExcelFormattingUtils.set_column_widths(worksheet, column_widths)
     
     @staticmethod
     def _add_data_validations(worksheet):
@@ -247,17 +441,13 @@ class ExcelService:
         for row_num, row_data in enumerate(instructions_data, 1):
             for col_num, value in enumerate(row_data, 1):
                 cell = instructions_sheet.cell(row=row_num, column=col_num, value=value)
-                
-                # Format header row
-                if row_num == 1:
-                    cell.font = Font(bold=True, color='FFFFFF')
-                    cell.fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
-                    cell.alignment = Alignment(horizontal='center', vertical='center')
         
-        # Adjust column widths
+        # Format header row using utility
+        ExcelFormattingUtils.apply_header_formatting(instructions_sheet, 1, len(instructions_data[0]))
+        
+        # Set column widths using utility
         column_widths = [15, 35, 30, 10, 20]
-        for col_num, width in enumerate(column_widths, 1):
-            instructions_sheet.column_dimensions[openpyxl.utils.get_column_letter(col_num)].width = width
+        ExcelFormattingUtils.set_column_widths(instructions_sheet, column_widths)
         
         # Add additional instructions
         additional_info = [
@@ -558,23 +748,16 @@ class ExcelService:
                     validation_result['data']['_row_number'] = actual_row_num
                     valid_rows.append(validation_result['data'])
                 else:
-                    # Combine all errors for this row into a single error log entry
-                    combined_errors = '; '.join(validation_result['errors'])
-                    UploadErrorLog.objects.create(
-                        upload_log=audit_log,
-                        row_number=actual_row_num,
-                        error_reason=combined_errors,
-                        row_data=ExcelService._clean_row_data_for_json(row.to_dict())
+                    # Log validation errors using utility
+                    ErrorLoggingUtils.log_validation_error(
+                        audit_log, actual_row_num, validation_result['errors'], row.to_dict()
                     )
                     error_count += 1
                     
             except Exception as e:
-                # Log unexpected errors
-                UploadErrorLog.objects.create(
-                    upload_log=audit_log,
-                    row_number=actual_row_num,
-                    error_reason=f"Unexpected error: {str(e)}",
-                    row_data=ExcelService._clean_row_data_for_json(row.to_dict())
+                # Log unexpected errors using utility
+                ErrorLoggingUtils.log_validation_error(
+                    audit_log, actual_row_num, f"Unexpected error: {str(e)}", row.to_dict()
                 )
                 error_count += 1
         
@@ -583,6 +766,135 @@ class ExcelService:
             'error_count': error_count
         }
     
+    @staticmethod
+    def _validate_date_field(row, result):
+        """Validate date field"""
+        try:
+            if ValidationHelpers.is_empty_value(row.get('date')):
+                result.add_error("Date is required")
+            else:
+                date_value = ValidationHelpers.parse_date_value(row['date'])
+                
+                if date_value is None:
+                    result.add_error("Invalid date format. Use YYYY-MM-DD format")
+                elif date_value > date.today():
+                    result.add_error(f"Date {date_value} is in the future")
+                else:
+                    result.add_data('date', date_value)
+        except Exception as e:
+            logger.error(f"Date validation error: {e}")
+            result.add_error("Invalid date format")
+    
+    @staticmethod
+    def _validate_invoice_number_field(row, result):
+        """Validate invoice number field (optional)"""
+        invoice_value = row.get('invoice_number', '')
+        if ValidationHelpers.is_empty_value(invoice_value):
+            result.add_data('invoice_number', '')
+        else:
+            result.add_data('invoice_number', str(invoice_value).strip())
+    
+    @staticmethod
+    def _validate_customer_field(row, result):
+        """Validate customer field (optional)"""
+        customer_value = row.get('customer', '')
+        if ValidationHelpers.is_empty_value(customer_value):
+            result.add_data('customer', '')
+        else:
+            cleaned_customer = ValidationHelpers.clean_string_value(customer_value)
+            result.add_data('customer', cleaned_customer)
+    
+    @staticmethod
+    def _validate_item_field(row, result):
+        """Validate item field (required)"""
+        item_value = row.get('item', '')
+        if ValidationHelpers.is_empty_value(item_value):
+            result.add_error("Item name is required")
+        else:
+            cleaned_item = ValidationHelpers.clean_string_value(item_value)
+            result.add_data('item', cleaned_item)
+    
+    @staticmethod
+    def _validate_quantity_field(row, result):
+        """Validate quantity field (required positive integer)"""
+        try:
+            if ValidationHelpers.is_empty_value(row.get('quantity')):
+                result.add_error("Quantity is required")
+            else:
+                quantity = ValidationHelpers.parse_numeric_value(row['quantity'], 'integer')
+                if quantity <= 0:
+                    result.add_error("Quantity must be greater than 0")
+                else:
+                    result.add_data('quantity', quantity)
+        except ValueError:
+            result.add_error("Invalid quantity format")
+        except Exception as e:
+            logger.error(f"Quantity validation error: {e}")
+            result.add_error("Invalid quantity format")
+    
+    @staticmethod
+    def _validate_unit_field(row, result):
+        """Validate unit field (required, must be pcs/kg/bag)"""
+        unit = str(row.get('unit', '')).strip().lower()
+        if not unit:
+            result.add_error("Unit is required")
+        elif unit not in ['pcs', 'kg', 'bag']:
+            result.add_error(f"Unit must be one of: pcs, kg, bag (got '{unit}')")
+        else:
+            result.add_data('unit', unit)
+    
+    @staticmethod
+    def _validate_rate_field(row, result):
+        """Validate rate field (optional, can be null/empty)"""
+        try:
+            if ValidationHelpers.is_empty_value(row.get('rate')):
+                result.add_data('rate', None)
+            else:
+                rate = ValidationHelpers.parse_numeric_value(row['rate'], 'decimal')
+                if rate < 0:
+                    result.add_error("Rate must be non-negative")
+                else:
+                    result.add_data('rate', rate)
+        except ValueError:
+            result.add_error("Invalid rate format")
+    
+    @staticmethod
+    def _validate_total_value_field(row, result, row_number):
+        """Validate and calculate total value field"""
+        quantity = result.data.get('quantity')
+        rate = result.data.get('rate')
+        
+        if quantity is not None and rate is not None:
+            # Calculate total value
+            calculated_total = quantity * rate
+            result.add_data('total_value', calculated_total)
+            
+            # Optional: Log warning if provided total differs significantly
+            try:
+                if not ValidationHelpers.is_empty_value(row.get('total_value')):
+                    provided_total = ValidationHelpers.parse_numeric_value(row['total_value'], 'decimal')
+                    if abs(calculated_total - provided_total) > Decimal('0.02'):
+                        logger.warning(f"Row {row_number}: Provided total {provided_total} differs from calculated {calculated_total}, using calculated value")
+            except (ValueError, Exception):
+                pass
+                
+        elif quantity is not None and rate is None:
+            # If rate is None/empty, set total_value to None as well
+            result.add_data('total_value', None)
+        else:
+            # Try to use provided value if we can't calculate
+            try:
+                if not ValidationHelpers.is_empty_value(row.get('total_value')):
+                    total_value = ValidationHelpers.parse_numeric_value(row['total_value'], 'decimal')
+                    if total_value < 0:
+                        result.add_error("Total value must be non-negative")
+                    else:
+                        result.add_data('total_value', total_value)
+                else:
+                    result.add_data('total_value', None)
+            except ValueError:
+                result.add_data('total_value', None)
+
     @staticmethod
     def _validate_row(row, row_number):
         """
@@ -595,177 +907,30 @@ class ExcelService:
         Returns:
             dict: Validation result with data or errors
         """
-        errors = []
-        data = {}
-        
-        # First check if this is an empty row that somehow got through filtering
-        # Only Date, Item, Quantity, Unit are compulsory fields
+        # Check if this is an empty row
         essential_fields = ['date', 'item', 'quantity', 'unit']
-        if all(pd.isna(row[field]) or str(row[field]).strip() == '' for field in essential_fields):
-            # This is an empty row - should not have been processed
+        if all(ValidationHelpers.is_empty_value(row.get(field)) for field in essential_fields):
             return {
                 'valid': False,
                 'errors': ['Empty row - all essential fields are blank'],
                 'data': {}
             }
         
-        # 1. Date validation
-        try:
-            if pd.isna(row['date']) or str(row['date']).strip() == '':
-                errors.append("Date is required")
-            else:
-                date_value = None
-                # Try to parse date with multiple methods
-                if isinstance(row['date'], (datetime, date)):
-                    if isinstance(row['date'], datetime):
-                        date_value = row['date'].date()
-                    else:
-                        date_value = row['date']
-                else:
-                    # Try parsing as string with multiple formats
-                    date_str = str(row['date']).strip()
-                    try:
-                        # Try pandas parsing first
-                        parsed_date = pd.to_datetime(date_str, errors='coerce')
-                        if not pd.isna(parsed_date):
-                            date_value = parsed_date.date()
-                        else:
-                            # Try manual parsing for common formats
-                            for date_format in ['%Y-%m-%d', '%m/%d/%Y', '%d/%m/%Y', '%Y/%m/%d', '%d-%m-%Y']:
-                                try:
-                                    date_value = datetime.strptime(date_str, date_format).date()
-                                    break
-                                except ValueError:
-                                    continue
-                    except Exception:
-                        pass
-                
-                if date_value is None:
-                    errors.append("Invalid date format. Use YYYY-MM-DD format")
-                elif date_value > date.today():
-                    errors.append(f"Date {date_value} is in the future")
-                else:
-                    data['date'] = date_value
-        except Exception as e:
-            logger.error(f"Date validation error: {e}")
-            errors.append("Invalid date format")
+        # Use ValidationResult for cleaner code
+        result = ValidationResult()
         
-        # 2. Invoice number (optional, can be empty)
-        invoice_value = row.get('invoice_number', '')
-        if pd.isna(invoice_value) or str(invoice_value).strip().lower() in ['nan', '']:
-            data['invoice_number'] = ''
-        else:
-            invoice_number = str(invoice_value).strip()
-            data['invoice_number'] = invoice_number
+        # Validate each field using extracted methods
+        ExcelService._validate_date_field(row, result)
+        ExcelService._validate_invoice_number_field(row, result)
+        ExcelService._validate_customer_field(row, result)
+        ExcelService._validate_item_field(row, result)
+        ExcelService._validate_quantity_field(row, result)
+        ExcelService._validate_unit_field(row, result)
+        ExcelService._validate_rate_field(row, result)
+        ExcelService._validate_total_value_field(row, result, row_number)
         
-        # 3. Customer validation (optional, can be empty or "N/A")
-        customer_value = row.get('customer', '')
-        if pd.isna(customer_value) or str(customer_value).strip().lower() in ['nan', '']:
-            # Set to empty string if NaN or empty - will be handled as None in database
-            data['customer'] = ''
-        else:
-            customer_name = str(customer_value).strip()
-            # Clean customer name (basic normalization only)
-            cleaned_customer = ExcelService._clean_string(customer_name)
-            data['customer'] = cleaned_customer
-        
-        # 4. Item validation (required, case-insensitive)
-        item_value = row.get('item', '')
-        if pd.isna(item_value) or str(item_value).strip().lower() in ['nan', '']:
-            errors.append("Item name is required")
-        else:
-            item_name = str(item_value).strip()
-            # Clean item name (basic normalization only)
-            cleaned_item = ExcelService._clean_string(item_name)
-            data['item'] = cleaned_item
-        
-        # 5. Quantity validation (positive integer, rounded if decimal)
-        try:
-            if pd.isna(row['quantity']) or str(row['quantity']).strip() == '':
-                errors.append("Quantity is required")
-            else:
-                quantity_str = str(row['quantity']).strip()
-                try:
-                    quantity = float(quantity_str)
-                    if quantity <= 0:
-                        errors.append("Quantity must be greater than 0")
-                    else:
-                        # Round to nearest integer if it's a decimal
-                        data['quantity'] = int(round(quantity))
-                except (ValueError, TypeError):
-                    errors.append("Invalid quantity format")
-        except Exception as e:
-            logger.error(f"Quantity validation error: {e}")
-            errors.append("Invalid quantity format")
-        
-        # 6. Unit validation (required, must be pcs, kg, or bag)
-        unit = str(row.get('unit', '')).strip().lower()
-        if not unit:
-            errors.append("Unit is required")
-        elif unit not in ['pcs', 'kg', 'bag']:
-            errors.append(f"Unit must be one of: pcs, kg, bag (got '{unit}')")
-        else:
-            data['unit'] = unit
-        
-        # 7. Rate validation (optional, can be null/empty)
-        try:
-            if pd.isna(row['rate']) or str(row['rate']).strip() == '':
-                # Allow null/empty rate - set to None for database
-                data['rate'] = None
-            else:
-                rate = Decimal(str(row['rate']))
-                if rate < 0:
-                    errors.append("Rate must be non-negative")
-                else:
-                    data['rate'] = rate
-        except (InvalidOperation, ValueError):
-            errors.append("Invalid rate format")
-        
-        # 8. Total value validation - auto-calculate if missing or invalid
-        if 'quantity' in data and 'rate' in data and data['rate'] is not None:
-            calculated_total = data['quantity'] * data['rate']
-            
-            # Always use calculated total regardless of provided value
-            # This makes it more user-friendly and less prone to formula issues
-            data['total_value'] = calculated_total
-        elif 'quantity' in data and data.get('rate') is None:
-            # If rate is None/empty, set total_value to None as well
-            data['total_value'] = None
-            
-            # Optional: Still validate provided total but don't reject the row
-            try:
-                if not pd.isna(row['total_value']) and str(row['total_value']).strip() != '':
-                    provided_total = Decimal(str(row['total_value']))
-                    # Allow reasonable rounding differences but don't reject
-                    if abs(calculated_total - provided_total) > Decimal('0.02'):
-                        # Log warning but don't add error - just use calculated value
-                        logger.warning(f"Row {row_number}: Provided total {provided_total} differs from calculated {calculated_total}, using calculated value")
-            except (InvalidOperation, ValueError):
-                # Invalid total value format, but we'll use calculated so no error
-                pass
-        else:
-            # If we can't calculate (missing quantity or rate is None), try to use provided value
-            try:
-                if not pd.isna(row['total_value']) and str(row['total_value']).strip() != '':
-                    total_value = Decimal(str(row['total_value']))
-                    if total_value < 0:
-                        errors.append("Total value must be non-negative")
-                    else:
-                        data['total_value'] = total_value
-                else:
-                    # Set total to None if rate is None or everything is missing
-                    # This allows the database to store NULL values
-                    data['total_value'] = None
-            except (InvalidOperation, ValueError):
-                # If provided total is invalid, set to None
-                data['total_value'] = None
-        
-        return {
-            'valid': len(errors) == 0,
-            'errors': errors,
-            'data': data
-        }
-    
+        return result.get_result_dict()
+
     @staticmethod
     def _clean_string(value):
         """Clean and normalize string values"""
@@ -1027,15 +1192,10 @@ class ExcelService:
             # Generate error report content
             error_report_content = ExcelService._generate_error_report_content(error_logs)
             
-            # Create response
-            response = HttpResponse(
-                error_report_content,
-                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            )
-            
+            # Create response using utility
             timestamp = audit_log.created_at.strftime('%Y%m%d_%H%M%S')
             filename = f"error_report_{timestamp}.xlsx"
-            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            response = HttpResponseUtils.create_excel_response(error_report_content, filename)
             
             # Optionally store error report in S3 for future reference
             try:
@@ -1081,18 +1241,12 @@ class ExcelService:
             except json.JSONDecodeError:
                 row_data = {}
             
-            # Clean row data to handle NaT and other non-serializable values
-            cleaned_row_data = {}
-            for key, value in row_data.items():
-                try:
-                    if value is None or (hasattr(value, '__class__') and 'NaT' in str(type(value))):
-                        cleaned_row_data[key] = ''
-                    elif hasattr(value, 'isoformat'):
-                        cleaned_row_data[key] = value.isoformat()
-                    else:
-                        cleaned_row_data[key] = str(value) if value is not None else ''
-                except Exception:
-                    cleaned_row_data[key] = str(value) if value is not None else ''
+            # Clean row data using utility
+            cleaned_row_data = ErrorLoggingUtils.clean_row_data_for_json(row_data)
+            # Convert None values to empty strings for display
+            for key, value in cleaned_row_data.items():
+                if value is None:
+                    cleaned_row_data[key] = ''
             
             error_data.append({
                 'Row Number': error_log.row_number,
@@ -1118,27 +1272,11 @@ class ExcelService:
             workbook = writer.book
             worksheet = writer.sheets['Error Report']
             
-            # Format headers
-            header_font = Font(bold=True, color='FFFFFF')
-            header_fill = PatternFill(start_color='DC3545', end_color='DC3545', fill_type='solid')
+            # Format headers using utility
+            ExcelFormattingUtils.apply_header_formatting(worksheet, 1, len(df.columns), style_type='error')
             
-            for col_num in range(1, len(df.columns) + 1):
-                cell = worksheet.cell(row=1, column=col_num)
-                cell.font = header_font
-                cell.fill = header_fill
-            
-            # Auto-adjust column widths
-            for col in worksheet.columns:
-                max_length = 0
-                column = col[0].column_letter
-                for cell in col:
-                    try:
-                        if len(str(cell.value)) > max_length:
-                            max_length = len(str(cell.value))
-                    except:
-                        pass
-                adjusted_width = min(max_length + 2, 50)
-                worksheet.column_dimensions[column].width = adjusted_width
+            # Auto-adjust column widths using utility
+            ExcelFormattingUtils.auto_adjust_column_widths(worksheet, max_width=50)
         
         output.seek(0)
         return output.getvalue()
@@ -1171,15 +1309,8 @@ class ExcelService:
                 logger.error(f"Failed to retrieve file {audit_log.file_path}: {error}")
                 return HttpResponse("Original file not found", status=404)
             
-            # Create response
-            response = HttpResponse(
-                file_content,
-                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            )
-            
-            response['Content-Disposition'] = f'attachment; filename="{audit_log.filename}"'
-            
-            return response
+            # Create response using utility
+            return HttpResponseUtils.create_excel_response(file_content, audit_log.filename)
             
         except UploadAuditLog.DoesNotExist:
             return HttpResponse("Upload record not found", status=404)
@@ -1220,13 +1351,67 @@ class ExcelService:
             logger.error(f"Error cleaning up old logs: {e}")
     
     @staticmethod
+    def _group_rows_by_invoice(valid_rows):
+        """Group validation rows by invoice number for business rule validation"""
+        invoice_groups = {}
+        for i, row_data in enumerate(valid_rows):
+            invoice_no = row_data.get('invoice_number', '').strip()
+            # Only validate non-empty invoice numbers and exclude 'nan' values
+            if invoice_no and invoice_no.lower() != 'nan':
+                if invoice_no not in invoice_groups:
+                    invoice_groups[invoice_no] = []
+                invoice_groups[invoice_no].append((i, row_data))
+        return invoice_groups
+    
+    @staticmethod
+    def _validate_invoice_consistency_rules(invoice_no, invoice_rows, row_errors):
+        """Validate business rules for a single invoice group"""
+        if len(invoice_rows) <= 1:
+            return  # Single row per invoice, no validation needed
+            
+        # Extract data for validation
+        customers = set()
+        dates = set()
+        items = set()
+        row_indices = []
+        
+        for row_idx, row_data in invoice_rows:
+            customers.add(row_data.get('customer', ''))
+            dates.add(str(row_data.get('date', '')))
+            items.add(row_data.get('item', ''))
+            row_indices.append(row_idx)
+        
+        # Rule 1: One invoice number can go to only one customer
+        if len(customers) > 1:
+            error_msg = f"Invoice {invoice_no} cannot span multiple customers: {', '.join(customers)}"
+            for row_idx in row_indices:
+                if row_idx not in row_errors:
+                    row_errors[row_idx] = []
+                row_errors[row_idx].append(error_msg)
+        
+        # Rule 2: Same invoice number cannot span multiple dates
+        if len(dates) > 1:
+            error_msg = f"Invoice {invoice_no} cannot span multiple dates: {', '.join(dates)}"
+            for row_idx in row_indices:
+                if row_idx not in row_errors:
+                    row_errors[row_idx] = []
+                row_errors[row_idx].append(error_msg)
+        
+        # Rule 3: Same invoice with same customer and same date must have different items
+        if len(customers) == 1 and len(dates) == 1 and len(items) < len(invoice_rows):
+            error_msg = f"Invoice {invoice_no} has duplicate items for same customer and date"
+            for row_idx in row_indices:
+                if row_idx not in row_errors:
+                    row_errors[row_idx] = []
+                row_errors[row_idx].append(error_msg)
+
+    @staticmethod
     def _validate_business_rules(valid_rows, company, audit_log):
         """
         Validate business rules for invoice data:
         1. Same invoice number with same customer and same date must have different items
         2. Same invoice number cannot span multiple dates
         3. One invoice number can go to only one customer
-        4. For existing items, unit must be one of the item's valid units
         
         Args:
             valid_rows: List of validated row data
@@ -1242,78 +1427,22 @@ class ExcelService:
         # Track errors for each row
         row_errors = {}
         
-        # Group data by invoice number for validation
-        invoice_groups = {}
-        for i, row_data in enumerate(valid_rows):
-            invoice_no = row_data.get('invoice_number', '').strip()
-            # Only validate non-empty invoice numbers and exclude 'nan' values
-            if invoice_no and invoice_no.lower() != 'nan':
-                if invoice_no not in invoice_groups:
-                    invoice_groups[invoice_no] = []
-                invoice_groups[invoice_no].append((i, row_data))
+        # Group data by invoice number and validate each group
+        invoice_groups = ExcelService._group_rows_by_invoice(valid_rows)
         
-        # Validate each invoice group
+        # Validate each invoice group using helper method
         for invoice_no, invoice_rows in invoice_groups.items():
-            if len(invoice_rows) == 1:
-                # Single row per invoice, no business validation needed
-                continue
-                
-            # Extract data for validation
-            customers = set()
-            dates = set()
-            items = set()
-            row_indices = []
-            
-            for row_idx, row_data in invoice_rows:
-                customers.add(row_data.get('customer', ''))
-                dates.add(str(row_data.get('date', '')))
-                items.add(row_data.get('item', ''))
-                row_indices.append(row_idx)
-            
-            # Rule 1: One invoice number can go to only one customer
-            if len(customers) > 1:
-                error_msg = f"Invoice {invoice_no} cannot span multiple customers: {', '.join(customers)}"
-                for row_idx in row_indices:
-                    if row_idx not in row_errors:
-                        row_errors[row_idx] = []
-                    row_errors[row_idx].append(error_msg)
-            
-            # Rule 2: Same invoice number cannot span multiple dates
-            if len(dates) > 1:
-                error_msg = f"Invoice {invoice_no} cannot span multiple dates: {', '.join(dates)}"
-                for row_idx in row_indices:
-                    if row_idx not in row_errors:
-                        row_errors[row_idx] = []
-                    row_errors[row_idx].append(error_msg)
-            
-            # Rule 3: Same invoice with same customer and same date must have different items
-            if len(customers) == 1 and len(dates) == 1 and len(items) < len(invoice_rows):
-                duplicate_items = len(invoice_rows) - len(items)
-                error_msg = f"Invoice {invoice_no} has duplicate items for same customer and date"
-                for row_idx in row_indices:
-                    if row_idx not in row_errors:
-                        row_errors[row_idx] = []
-                    row_errors[row_idx].append(error_msg)
+            ExcelService._validate_invoice_consistency_rules(invoice_no, invoice_rows, row_errors)
         
         # Process rows and log errors
         for i, row_data in enumerate(valid_rows):
             if i in row_errors:
-                # Combine all business rule errors for this row into a single error log entry
-                combined_business_errors = '; '.join(row_errors[i])
+                # Log business rule errors using utility
                 UploadErrorLog.objects.create(
                     upload_log=audit_log,
                     row_number=row_data.get('_row_number', i + 2),
-                    error_reason=combined_business_errors,
-                    row_data=json.dumps({
-                        'Date': str(row_data.get('date', '')),
-                        'Invoice Number': row_data.get('invoice_number', ''),
-                        'Customer': row_data.get('customer', ''),
-                        'Item': row_data.get('item', ''),
-                        'Quantity': str(row_data.get('quantity', '')),
-                        'Unit': row_data.get('unit', ''),
-                        'Rate': str(row_data.get('rate', '')),
-                        'Total Value': str(row_data.get('total_value', ''))
-                    }, default=str)
+                    error_reason='; '.join(row_errors[i]),
+                    row_data=ErrorLoggingUtils.format_row_data_for_business_rules(row_data)
                 )
                 error_count += 1
             else:
@@ -1370,33 +1499,10 @@ class ExcelService:
         # Create DataFrame and convert to CSV
         df = pd.DataFrame(data)
         
-        # Create CSV response
-        response = HttpResponse(content_type='text/csv')
-        response['Content-Disposition'] = 'attachment; filename="sales_forecasts.csv"'
-        
+        # Create CSV response using utility
+        response = HttpResponseUtils.create_csv_response(None, "sales_forecasts.csv")
         df.to_csv(response, index=False)
         
         return response
 
-    @staticmethod
-    def _clean_row_data_for_json(row_data):
-        """
-        Clean row data dictionary to make it JSON serializable by handling NaT values
-        
-        Args:
-            row_data: Dictionary containing row data that may have NaT values
-            
-        Returns:
-            dict: Cleaned dictionary with NaT values converted to None
-        """
-        cleaned_data = {}
-        
-        for key, value in row_data.items():
-            if pd.isna(value):
-                cleaned_data[key] = None
-            elif hasattr(value, 'isoformat'):  # Handle datetime objects
-                cleaned_data[key] = value.isoformat()
-            else:
-                cleaned_data[key] = str(value) if value is not None else None
-                
-        return cleaned_data
+
