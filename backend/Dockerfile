@@ -3,19 +3,24 @@ FROM python:3.11-slim
 # Set working directory
 WORKDIR /app
 
-# Install system dependencies
+# Install system dependencies (build tools + BLAS/LAPACK needed for pmdarima/numpy)
 RUN apt-get update && apt-get install -y \
     gcc \
+    gfortran \
+    build-essential \
+    libopenblas-dev \
+    liblapack-dev \
     postgresql-client \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements and install Python dependencies
+# Copy requirements first (better caching)
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
 
-# Install gunicorn for production
-RUN pip install gunicorn
+# Upgrade pip and install dependencies inside global env (not ~/.local)
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
+ && pip install --no-cache-dir -r requirements.txt \
+ && pip install --no-cache-dir gunicorn
 
 # Copy application code
 COPY . .
@@ -26,7 +31,7 @@ RUN mkdir -p staticfiles media/uploads
 # Collect static files (for production)
 RUN python manage.py collectstatic --noinput --settings=salesforecast.settings || true
 
-# Create non-root user for security
+# Create non-root user for runtime security
 RUN adduser --disabled-password --gecos '' appuser && chown -R appuser:appuser /app
 USER appuser
 

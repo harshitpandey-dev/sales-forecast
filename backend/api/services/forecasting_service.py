@@ -6,6 +6,10 @@ from django.utils import timezone
 from ..models import Company, HistoricalSales, ItemForecast, CustomerForecast, Item, Customer
 import logging
 
+# Import ARIMA services
+from .arima_forecaster import ArimaForecaster
+from .arima_config import get_arima_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -19,8 +23,8 @@ class ForecastingService:
     
     def __init__(self, company):
         self.company = company
-        self.min_months_for_regression = 3
-        self.max_months_for_regression = 12
+        self.min_months_for_linear = 1  # Minimum data needed for linear extrapolation
+        self.min_months_for_arima = 3   # Minimum data needed for ARIMA (hybrid threshold)
     
     def _convert_to_kg(self, quantity, unit, item_units):
         """
@@ -49,30 +53,28 @@ class ForecastingService:
         
         return qty_in_kg
         
-    def generate_forecasts(self, months_to_forecast=3, run_month=None):
+    def generate_forecasts(self, months_to_forecast=3, run_month=None, use_hybrid_logic=True):
         """
-        Generate both item and customer forecasts in kg
+        Single unified forecast generation method that handles all scenarios:
+        - No data: Returns 0 forecasts
+        - <3 months data: Uses linear extrapolation
+        - >=3 months data: Uses ARIMA with intelligent fallbacks
         
-        All historical data is converted to kg based on item unit conversion ratios
-        All forecasts are generated in kg for consistency
+        Flow:
+        1. Fetch all historical sales data for the company
+        2. Segregate monthly and total for each item and item-customer combination
+        3. Apply intelligent forecasting method selection based on data availability
+        4. Save forecasts to ItemForecast and CustomerForecast tables
         
-        IMPORTANT: Forecasts are generated for the NEXT N months starting from run_month,
-        regardless of when the last historical data was recorded. For example:
-        - If run_month is September 2025, and months_to_forecast=3
-        - Forecasts will be generated for September, October, and November 2025
-        - This is independent of whether historical data exists for July, August, or any other month
-        
-        Item forecasts include ALL data (even where customer/invoice is null)
-        Customer forecasts only include data with valid customer associations
-        
-        Forecasts are always appended (no deletion of existing forecasts)
+        All data is converted to kg for consistent forecasting across different units
         
         Args:
             months_to_forecast (int): Number of months to forecast ahead (default: 3)
             run_month (date): Month to start forecasting from (defaults to current month)
+            use_hybrid_logic (bool): Use hybrid logic (always True, parameter kept for compatibility)
         
         Returns:
-            dict: Results summary with counts and statistics
+            dict: Results summary with counts and method statistics
         """
         # Set generation metadata
         if run_month is None:
@@ -82,7 +84,7 @@ class ForecastingService:
             
         generation_batch_id = uuid.uuid4()
         
-        # Get monthly aggregated historical data
+        # Get monthly aggregated historical data (all available data)
         all_monthly_data, customer_monthly_data = self._get_monthly_aggregated_data()
         
         if all_monthly_data.empty:
@@ -96,33 +98,469 @@ class ForecastingService:
                 'generation_month': run_month
             }
         
-        # Generate item forecasts (total for each item irrespective of customer, includes null customers)
-        item_forecasts_created, item_regression_forecasts, item_cold_start_forecasts = self._generate_forecasts(
+        # Generate hybrid forecasts (ARIMA + linear extrapolation based on 3-month threshold)
+        item_results = self._generate_hybrid_forecasts(
             all_monthly_data, months_to_forecast, generation_batch_id, run_month,
             forecast_type='item', groupby_cols=['item_id', 'item_name']
         )
         
-        # Generate customer forecasts (only for data with valid customers)
-        customer_forecasts_created, customer_regression_forecasts, customer_cold_start_forecasts = self._generate_forecasts(
+        customer_results = self._generate_hybrid_forecasts(
             customer_monthly_data, months_to_forecast, generation_batch_id, run_month,
             forecast_type='customer', groupby_cols=['item_id', 'customer_id']
         )
         
-        total_forecasts = item_forecasts_created + customer_forecasts_created
-        total_regression = item_regression_forecasts + customer_regression_forecasts
-        total_cold_start = item_cold_start_forecasts + customer_cold_start_forecasts
-        
         return {
             'success': True,
             'message': f'Successfully generated item and customer forecasts',
-            'item_forecasts_created': item_forecasts_created,
-            'customer_forecasts_created': customer_forecasts_created,
-            'total_forecasts_created': total_forecasts,
-            'regression_forecasts': total_regression,
-            'cold_start_forecasts': total_cold_start,
+            'item_forecasts_created': item_results['forecasts_created'],
+            'customer_forecasts_created': customer_results['forecasts_created'],
+            'total_forecasts_created': item_results['forecasts_created'] + customer_results['forecasts_created'],
+            'arima_forecasts': item_results['arima_forecasts'] + customer_results['arima_forecasts'],
+            'linear_forecasts': item_results['linear_forecasts'] + customer_results['linear_forecasts'],
+            'average_forecasts': item_results['average_forecasts'] + customer_results['average_forecasts'],
             'generation_batch_id': str(generation_batch_id),
-            'generation_month': run_month
+            'generation_month': run_month,
+            'method_summary': {
+                'items': item_results['method_summary'],
+                'customers': customer_results['method_summary']
+            }
         }
+
+    def _generate_hybrid_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, 
+                                 generation_month, forecast_type, groupby_cols):
+        """
+        Generate forecasts using hybrid approach:
+        - Items with <3 months data: Linear extrapolation
+        - Items with >=3 months data: ARIMA modeling (with fallback to config parameters)
+        
+        Args:
+            monthly_data (DataFrame): Monthly aggregated data
+            months_to_forecast (int): Number of months to forecast
+            generation_batch_id (UUID): Batch ID for this generation run
+            generation_month (date): Month when forecast was generated
+            forecast_type (str): 'item' or 'customer'
+            groupby_cols (list): Columns to group by for unique combinations
+            
+        Returns:
+            dict: Generation results with method counts and summaries
+        """
+        forecasts_created = 0
+        arima_forecasts = 0
+        linear_forecasts = 0
+        average_forecasts = 0
+        method_summary = {
+            'arima_success': 0,
+            'arima_fallback_to_config': 0,
+            'linear_extrapolation': 0,
+            'simple_average': 0
+        }
+        
+        if monthly_data.empty:
+            return {
+                'forecasts_created': 0,
+                'arima_forecasts': 0,
+                'linear_forecasts': 0,
+                'average_forecasts': 0,
+                'method_summary': method_summary
+            }
+        
+        # Load ARIMA configuration for fallback
+        try:
+            arima_config = get_arima_config()
+            config_dict = arima_config.get_config()
+        except Exception as e:
+            logger.warning(f"Could not load ARIMA config, using defaults: {e}")
+            config_dict = {"use_auto_arima": True, "enable_arima": True, "min_observations": 12}
+        
+        # Get unique combinations based on forecast type
+        if forecast_type == 'item':
+            unique_combinations = monthly_data[groupby_cols].drop_duplicates()
+        else:  # customer
+            unique_combinations = monthly_data.groupby(groupby_cols).size().reset_index()
+        
+        logger.info(f"Processing {len(unique_combinations)} {forecast_type} combinations for hybrid forecasting")
+        
+        for _, combination_row in unique_combinations.iterrows():
+            # Get data for this specific combination
+            if forecast_type == 'item':
+                combination_data = monthly_data[
+                    monthly_data['item_id'] == combination_row['item_id']
+                ].copy()
+            else:  # customer
+                combination_data = monthly_data[
+                    (monthly_data['item_id'] == combination_row['item_id']) &
+                    (monthly_data['customer_id'] == combination_row['customer_id'])
+                ].copy()
+            
+            item_id = combination_row['item_id']
+            customer_id = combination_row.get('customer_id')
+            data_points = len(combination_data)
+            
+            logger.debug(f"Processing {forecast_type} - Item ID: {item_id}, "
+                        f"Customer ID: {customer_id}, Data points: {data_points}")
+            
+            # Hybrid decision logic
+            if data_points < self.min_months_for_arima:
+                # Use linear extrapolation for limited data
+                try:
+                    forecasts = self._generate_linear_extrapolation_forecast(
+                        combination_data, item_id, customer_id, months_to_forecast,
+                        data_points, generation_batch_id, generation_month
+                    )
+                    
+                    if forecasts:
+                        for forecast in forecasts:
+                            self._save_forecast(forecast, forecast_type)
+                            forecasts_created += 1
+                        
+                        linear_forecasts += len(forecasts)
+                        method_summary['linear_extrapolation'] += 1
+                        logger.debug(f"Used linear extrapolation for {forecast_type} {item_id} (data points: {data_points})")
+                    else:
+                        # Fallback to average
+                        fallback_forecasts = self._generate_average_forecast(
+                            combination_data, item_id, customer_id, months_to_forecast,
+                            data_points, generation_batch_id, generation_month
+                        )
+                        
+                        for forecast in fallback_forecasts:
+                            self._save_forecast(forecast, forecast_type)
+                            forecasts_created += 1
+                        
+                        average_forecasts += len(fallback_forecasts)
+                        method_summary['simple_average'] += 1
+                        
+                except Exception as e:
+                    logger.error(f"Error in linear extrapolation for {forecast_type} {item_id}: {e}")
+                    continue
+            else:
+                # Use ARIMA for sufficient data
+                try:
+                    arima_forecasts_result, model_info = self._generate_arima_forecast_with_fallback(
+                        combination_data, item_id, customer_id, months_to_forecast,
+                        generation_batch_id, generation_month, config_dict
+                    )
+                    
+                    if arima_forecasts_result:
+                        for forecast in arima_forecasts_result:
+                            self._save_forecast(forecast, forecast_type)
+                            forecasts_created += 1
+                        
+                        arima_forecasts += len(arima_forecasts_result)
+                        
+                        if model_info and model_info.get('method') == 'auto_arima':
+                            method_summary['arima_success'] += 1
+                        else:
+                            method_summary['arima_fallback_to_config'] += 1
+                            
+                        logger.debug(f"Used ARIMA for {forecast_type} {item_id} (data points: {data_points})")
+                    else:
+                        # ARIMA failed, fallback to linear extrapolation
+                        logger.warning(f"ARIMA failed for {forecast_type} {item_id}, falling back to linear extrapolation")
+                        
+                        fallback_forecasts = self._generate_linear_extrapolation_forecast(
+                            combination_data, item_id, customer_id, months_to_forecast,
+                            data_points, generation_batch_id, generation_month
+                        )
+                        
+                        if fallback_forecasts:
+                            for forecast in fallback_forecasts:
+                                self._save_forecast(forecast, forecast_type)
+                                forecasts_created += 1
+                            
+                            linear_forecasts += len(fallback_forecasts)
+                            method_summary['linear_extrapolation'] += 1
+                        else:
+                            # Last resort: simple average
+                            avg_forecasts = self._generate_average_forecast(
+                                combination_data, item_id, customer_id, months_to_forecast,
+                                data_points, generation_batch_id, generation_month
+                            )
+                            
+                            for forecast in avg_forecasts:
+                                self._save_forecast(forecast, forecast_type)
+                                forecasts_created += 1
+                            
+                            average_forecasts += len(avg_forecasts)
+                            method_summary['simple_average'] += 1
+                        
+                except Exception as e:
+                    logger.error(f"Error in ARIMA forecasting for {forecast_type} {item_id}: {e}")
+                    continue
+        
+        logger.info(f"Hybrid forecasting completed for {forecast_type}: "
+                   f"Total: {forecasts_created}, ARIMA: {arima_forecasts}, "
+                   f"Linear: {linear_forecasts}, Average: {average_forecasts}")
+        
+        return {
+            'forecasts_created': forecasts_created,
+            'arima_forecasts': arima_forecasts,
+            'linear_forecasts': linear_forecasts,
+            'average_forecasts': average_forecasts,
+            'method_summary': method_summary
+        }
+
+    def _generate_linear_extrapolation_forecast(self, data, item_id, customer_id, months_to_forecast,
+                                              history_months_used, generation_batch_id, generation_month):
+        """
+        Generate forecast using linear extrapolation for items with limited data (<3 months)
+        
+        This method fits a simple linear trend to the available data points and extrapolates
+        into the future. Works well for items with consistent growth/decline patterns.
+        
+        Args:
+            data (DataFrame): Historical monthly data for item/customer combination
+            item_id (int): Item ID
+            customer_id (int, optional): Customer ID (None for item-only forecasts)
+            months_to_forecast (int): Number of months to forecast
+            history_months_used (int): Number of historical months used
+            generation_batch_id (UUID): Batch ID for this generation run
+            generation_month (date): Month when forecast was generated
+            
+        Returns:
+            list: List of forecast dictionaries or None if failed
+        """
+        if len(data) < self.min_months_for_linear:
+            logger.warning(f"Insufficient data for linear extrapolation: {len(data)} months")
+            return None
+            
+        try:
+            # Sort data by period
+            data_sorted = data.sort_values('month_year')
+            
+            # Create time features (months since first data point)
+            data_sorted['time_index'] = range(len(data_sorted))
+            
+            # Prepare X (time) and y (quantity in kg)
+            X = data_sorted['time_index'].values.reshape(-1, 1)
+            y_qty = data_sorted['qty_kg'].values
+            
+            if len(X) == 1:
+                # Single data point - use flat extrapolation
+                predicted_qty = max(0, round(y_qty[0]))
+                forecasts = []
+                current_month = pd.Period(generation_month, freq='M')
+                
+                for i in range(months_to_forecast):
+                    future_month = current_month + i
+                    forecast_entry = self._create_forecast_entry(
+                        item_id, customer_id, future_month.to_timestamp().date(),
+                        predicted_qty, history_months_used, generation_batch_id,
+                        generation_month, 'linear_extrapolation_flat'
+                    )
+                    forecasts.append(forecast_entry)
+                return forecasts
+            
+            # Fit linear regression for trend
+            from sklearn.linear_model import LinearRegression
+            model = LinearRegression()
+            model.fit(X, y_qty)
+            
+            # Generate forecasts
+            forecasts = []
+            last_time_index = len(data_sorted) - 1
+            current_month = pd.Period(generation_month, freq='M')
+            
+            for i in range(months_to_forecast):
+                future_time_index = last_time_index + i + 1
+                future_month = current_month + i
+                
+                # Predict quantity using linear trend
+                predicted_qty = model.predict([[future_time_index]])[0]
+                
+                # Ensure non-negative predictions and round to integer
+                predicted_qty = max(0, round(predicted_qty))
+                
+                forecast_entry = self._create_forecast_entry(
+                    item_id, customer_id, future_month.to_timestamp().date(),
+                    int(predicted_qty), history_months_used, generation_batch_id,
+                    generation_month, 'linear_extrapolation'
+                )
+                forecasts.append(forecast_entry)
+            
+            return forecasts
+            
+        except Exception as e:
+            logger.error(f"Error in linear extrapolation for item {item_id}, customer {customer_id}: {e}")
+            return None
+
+    def _generate_average_forecast(self, data, item_id, customer_id, months_to_forecast,
+                                 history_months_used, generation_batch_id, generation_month):
+        """
+        Generate forecast using simple average method (fallback for when other methods fail)
+        
+        Args:
+            data (DataFrame): Historical monthly data for item/customer combination
+            item_id (int): Item ID
+            customer_id (int, optional): Customer ID (None for item-only forecasts)
+            months_to_forecast (int): Number of months to forecast
+            history_months_used (int): Number of historical months used
+            generation_batch_id (UUID): Batch ID for this generation run
+            generation_month (date): Month when forecast was generated
+            
+        Returns:
+            list: List of forecast dictionaries
+        """
+        try:
+            # Calculate average quantity in kg and round to integer
+            avg_qty = int(round(data['qty_kg'].mean())) if len(data) > 0 else 0
+            
+            # Generate forecasts
+            forecasts = []
+            current_month = pd.Period(generation_month, freq='M')
+            
+            for i in range(months_to_forecast):
+                future_month = current_month + i
+                
+                forecast_entry = self._create_forecast_entry(
+                    item_id, customer_id, future_month.to_timestamp().date(),
+                    avg_qty, history_months_used, generation_batch_id,
+                    generation_month, 'simple_average'
+                )
+                forecasts.append(forecast_entry)
+            
+            return forecasts
+            
+        except Exception as e:
+            logger.error(f"Error in average forecast for item {item_id}, customer {customer_id}: {e}")
+            return []
+
+    def _generate_arima_forecast_with_fallback(self, data, item_id, customer_id, months_to_forecast,
+                                             generation_batch_id, generation_month, config):
+        """
+        Generate ARIMA forecast with automatic fallback to config parameters
+        
+        This method first attempts auto ARIMA, then falls back to manually configured
+        parameters if auto detection fails.
+        
+        Args:
+            data (DataFrame): Historical monthly data for item/customer combination
+            item_id (int): Item ID
+            customer_id (int, optional): Customer ID (None for item-only forecasts)
+            months_to_forecast (int): Number of months to forecast
+            generation_batch_id (UUID): Batch ID for this generation run
+            generation_month (date): Month when forecast was generated
+            config (dict): ARIMA configuration dictionary
+            
+        Returns:
+            tuple: (forecasts_list, model_info) or (None, None) if failed
+        """
+        min_observations = config.get('min_observations', 12)
+        if len(data) < min_observations:
+            logger.info(f"Insufficient data points ({len(data)}) for ARIMA modeling "
+                       f"(minimum: {min_observations})")
+            return None, None
+        
+        try:
+            # Create ARIMA forecaster with auto detection first
+            auto_config = config.copy()
+            auto_config['use_auto_arima'] = True
+            
+            arima_forecaster = ArimaForecaster(auto_config)
+            
+            # Prepare data for ARIMA
+            data_prepared = data.copy()
+            data_prepared['date'] = pd.to_datetime(data_prepared['month_year'].astype(str))
+            data_prepared = data_prepared.sort_values('date')
+            data_prepared.set_index('date', inplace=True)
+            
+            # Try auto ARIMA first
+            logger.debug(f"Attempting auto ARIMA for item {item_id}, customer {customer_id}")
+            training_result = arima_forecaster.train_arima_model(data_prepared, 'qty_kg')
+            
+            if training_result['success']:
+                forecast_result = arima_forecaster.generate_forecast(months_to_forecast)
+                
+                if forecast_result['success']:
+                    # Convert ARIMA forecasts to our format
+                    forecasts = []
+                    for forecast_entry in forecast_result['forecasts']:
+                        forecast_dict = self._create_forecast_entry(
+                            item_id, customer_id, forecast_entry['forecast_date'],
+                            forecast_entry['predicted_value'], len(data),
+                            generation_batch_id, generation_month, 'arima'
+                        )
+                        
+                        # Add ARIMA-specific metadata
+                        forecast_dict.update({
+                            'arima_lower_bound': forecast_entry['lower_bound'],
+                            'arima_upper_bound': forecast_entry['upper_bound'],
+                            'method_params': {
+                                'arima_order': training_result['params']['order'],
+                                'seasonal_order': training_result['params']['seasonal_order'],
+                                'method': 'auto_arima',
+                                'aic': training_result['aic'],
+                                'bic': training_result['bic']
+                            }
+                        })
+                        
+                        forecasts.append(forecast_dict)
+                    
+                    model_info = {
+                        'method': 'auto_arima',
+                        'order': training_result['params']['order'],
+                        'seasonal_order': training_result['params']['seasonal_order'],
+                        'aic': training_result['aic'],
+                        'bic': training_result['bic']
+                    }
+                    
+                    logger.debug(f"Auto ARIMA successful for item {item_id}")
+                    return forecasts, model_info
+            
+            # Auto ARIMA failed, try manual parameters from config
+            logger.warning(f"Auto ARIMA failed for item {item_id}, trying manual config parameters")
+            
+            manual_config = config.copy()
+            manual_config['use_auto_arima'] = False
+            
+            arima_forecaster_manual = ArimaForecaster(manual_config)
+            training_result_manual = arima_forecaster_manual.train_arima_model(data_prepared, 'qty_kg')
+            
+            if training_result_manual['success']:
+                forecast_result_manual = arima_forecaster_manual.generate_forecast(months_to_forecast)
+                
+                if forecast_result_manual['success']:
+                    # Convert manual ARIMA forecasts to our format
+                    forecasts = []
+                    for forecast_entry in forecast_result_manual['forecasts']:
+                        forecast_dict = self._create_forecast_entry(
+                            item_id, customer_id, forecast_entry['forecast_date'],
+                            forecast_entry['predicted_value'], len(data),
+                            generation_batch_id, generation_month, 'arima'
+                        )
+                        
+                        # Add ARIMA-specific metadata
+                        forecast_dict.update({
+                            'arima_lower_bound': forecast_entry['lower_bound'],
+                            'arima_upper_bound': forecast_entry['upper_bound'],
+                            'method_params': {
+                                'arima_order': training_result_manual['params']['order'],
+                                'seasonal_order': training_result_manual['params']['seasonal_order'],
+                                'method': 'manual_config',
+                                'aic': training_result_manual['aic'],
+                                'bic': training_result_manual['bic']
+                            }
+                        })
+                        
+                        forecasts.append(forecast_dict)
+                    
+                    model_info = {
+                        'method': 'manual_config',
+                        'order': training_result_manual['params']['order'],
+                        'seasonal_order': training_result_manual['params']['seasonal_order'],
+                        'aic': training_result_manual['aic'],
+                        'bic': training_result_manual['bic']
+                    }
+                    
+                    logger.debug(f"Manual ARIMA successful for item {item_id}")
+                    return forecasts, model_info
+            
+            logger.error(f"Both auto and manual ARIMA failed for item {item_id}")
+            return None, None
+            
+        except Exception as e:
+            logger.error(f"Error in ARIMA forecast with fallback for item {item_id}: {e}")
+            return None, None
     
     def _get_monthly_aggregated_data(self):
         """
@@ -235,170 +673,6 @@ class ForecastingService:
             'date': 'max'     # Latest date in the month for reference
         }).reset_index()
     
-    def _generate_forecasts(self, monthly_data, months_to_forecast, generation_batch_id, generation_month, 
-                          forecast_type, groupby_cols):
-        """
-        Unified forecast generation method for both item and customer forecasts
-        
-        Args:
-            monthly_data (DataFrame): Monthly aggregated data
-            months_to_forecast (int): Number of months to forecast
-            generation_batch_id (UUID): Batch ID for this generation run
-            generation_month (date): Month when forecast was generated
-            forecast_type (str): 'item' or 'customer'
-            groupby_cols (list): Columns to group by for unique combinations
-            
-        Returns:
-            tuple: (forecasts_created, regression_forecasts, cold_start_forecasts)
-        """
-        forecasts_created = 0
-        regression_forecasts = 0
-        cold_start_forecasts = 0
-        
-        if monthly_data.empty:
-            return forecasts_created, regression_forecasts, cold_start_forecasts
-        
-        # Get unique combinations based on forecast type
-        if forecast_type == 'item':
-            unique_combinations = monthly_data[groupby_cols].drop_duplicates()
-        else:  # customer
-            unique_combinations = monthly_data.groupby(groupby_cols).size().reset_index()
-        
-        for _, combination_row in unique_combinations.iterrows():
-            # Get data for this specific combination
-            if forecast_type == 'item':
-                combination_data = monthly_data[monthly_data['item_id'] == combination_row['item_id']].sort_values('month_year')
-            else:  # customer
-                combination_data = monthly_data[
-                    (monthly_data['item_id'] == combination_row['item_id']) & 
-                    (monthly_data['customer_id'] == combination_row['customer_id'])
-                ].sort_values('month_year')
-            
-            item_id = combination_row['item_id']
-            customer_id = combination_row.get('customer_id')
-            history_months_used = len(combination_data)
-            
-            # Generate forecasts based on available historical data
-            if len(combination_data) >= self.min_months_for_regression:
-                forecasts = self._generate_regression_forecast(
-                    combination_data, item_id, customer_id, months_to_forecast,
-                    history_months_used, generation_batch_id, generation_month
-                )
-                regression_forecasts += len(forecasts)
-            else:
-                forecasts = self._generate_cold_start_forecast(
-                    combination_data, item_id, customer_id, months_to_forecast,
-                    history_months_used, generation_batch_id, generation_month
-                )
-                cold_start_forecasts += len(forecasts)
-            
-            # Save forecasts using unified save method
-            for forecast in forecasts:
-                self._save_forecast(forecast, forecast_type)
-                forecasts_created += 1
-        
-        return forecasts_created, regression_forecasts, cold_start_forecasts
-    
-    def _generate_regression_forecast(self, data, item_id, customer_id, months_to_forecast,
-                                    history_months_used, generation_batch_id, generation_month):
-        """
-        Generate forecast using linear regression (quantities in kg)
-        
-        Args:
-            data (DataFrame): Historical monthly data for item/customer combination
-            item_id (int): Item ID
-            customer_id (int, optional): Customer ID (None for item-only forecasts)
-            months_to_forecast (int): Number of months to forecast
-            history_months_used (int): Number of historical months used
-            generation_batch_id (UUID): Batch ID for this generation run
-            generation_month (date): Month when forecast was generated
-            
-        Returns:
-            list: List of forecast dictionaries
-        """
-        # Prepare data for regression
-        data_sorted = data.sort_values('month_year')
-        
-        # Limit historical data to max months for regression
-        if len(data_sorted) > self.max_months_for_regression:
-            data_sorted = data_sorted.tail(self.max_months_for_regression)
-            history_months_used = self.max_months_for_regression
-        
-        # Create time features (months since first data point)
-        data_sorted['time_index'] = range(len(data_sorted))
-        
-        # Prepare X (time) and y (quantity in kg)
-        X = data_sorted['time_index'].values.reshape(-1, 1)
-        y_qty = data_sorted['qty_kg'].values
-        
-        # Train regression model for quantity
-        qty_model = LinearRegression()
-        qty_model.fit(X, y_qty)
-        
-        # Generate forecasts starting from current month (generation_month)
-        forecasts = []
-        last_time_index = len(data_sorted) - 1
-        
-        # Convert generation_month to pandas Period for month arithmetic
-        current_month = pd.Period(generation_month, freq='M')
-        
-        for i in range(months_to_forecast):
-            future_time_index = last_time_index + i + 1
-            future_month = current_month + i
-            
-            # Predict quantity
-            predicted_qty = qty_model.predict([[future_time_index]])[0]
-            
-            # Ensure non-negative predictions and round to integer
-            predicted_qty = max(0, round(predicted_qty))
-            
-            forecast_entry = self._create_forecast_entry(
-                item_id, customer_id, future_month.to_timestamp().date(),
-                int(predicted_qty), history_months_used, generation_batch_id,
-                generation_month, 'linear_regression'
-            )
-            forecasts.append(forecast_entry)
-        
-        return forecasts
-    
-    def _generate_cold_start_forecast(self, data, item_id, customer_id, months_to_forecast,
-                                    history_months_used, generation_batch_id, generation_month):
-        """
-        Generate forecast using average method for cold start scenarios (quantities in kg)
-        
-        Args:
-            data (DataFrame): Historical monthly data for item/customer combination
-            item_id (int): Item ID
-            customer_id (int, optional): Customer ID (None for item-only forecasts)
-            months_to_forecast (int): Number of months to forecast
-            history_months_used (int): Number of historical months used
-            generation_batch_id (UUID): Batch ID for this generation run
-            generation_month (date): Month when forecast was generated
-            
-        Returns:
-            list: List of forecast dictionaries
-        """
-        # Calculate average quantity in kg and round to integer
-        avg_qty = int(round(data['qty_kg'].mean()))
-        
-        # Generate forecasts starting from current month (generation_month)
-        forecasts = []
-        
-        # Convert generation_month to pandas Period for month arithmetic
-        current_month = pd.Period(generation_month, freq='M')
-        
-        for i in range(months_to_forecast):
-            future_month = current_month + i
-            
-            forecast_entry = self._create_forecast_entry(
-                item_id, customer_id, future_month.to_timestamp().date(),
-                avg_qty, history_months_used, generation_batch_id,
-                generation_month, 'average'
-            )
-            forecasts.append(forecast_entry)
-        
-        return forecasts
-    
     def _create_forecast_entry(self, item_id, customer_id, forecast_month, predicted_quantity,
                              history_months_used, generation_batch_id, generation_month, method):
         """Create a standardized forecast entry dictionary"""
@@ -440,7 +714,11 @@ class ForecastingService:
                 'generation_month': forecast_data['generation_month'],
                 'generation_batch_id': forecast_data['generation_batch_id'],
                 'history_months_used': forecast_data['history_months_used'],
-                'is_edited_by_user': False
+                'is_edited_by_user': False,
+                'method': forecast_data.get('method', 'linear_regression'),
+                'method_params': forecast_data.get('method_params', {}),
+                'arima_lower_bound': forecast_data.get('arima_lower_bound'),
+                'arima_upper_bound': forecast_data.get('arima_upper_bound')
             }
             
             if forecast_type == 'item':

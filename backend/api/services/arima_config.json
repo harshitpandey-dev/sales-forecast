@@ -1,0 +1,27 @@
+{
+  "arima_params": {
+    "p": 1,
+    "d": 1,
+    "q": 1,
+    "P": 1,
+    "D": 1,
+    "Q": 1,
+    "m": 12
+  },
+  "use_auto_arima": true,
+  "forecast_horizon": 12,
+  "seasonal": true,
+  "stepwise": true,
+  "suppress_warnings": true,
+  "error_action": "ignore",
+  "max_p": 3,
+  "max_q": 3,
+  "max_P": 2,
+  "max_Q": 2,
+  "max_d": 2,
+  "max_D": 1,
+  "seasonal_test": "ocsb",
+  "alpha": 0.05,
+  "min_observations": 24,
+  "enable_arima": true
+}

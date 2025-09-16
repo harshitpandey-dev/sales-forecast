@@ -111,6 +111,18 @@ class ItemForecast(models.Model):
     generation_batch_id = models.UUIDField()
     history_months_used = models.IntegerField(default=0)
     
+    # Forecasting method and parameters
+    method = models.CharField(max_length=50, default='linear_regression', 
+                             help_text="Forecasting method used (linear_regression, arima, average, etc.)")
+    method_params = models.JSONField(default=dict, blank=True, 
+                                   help_text="Parameters and metadata for the forecasting method")
+    
+    # ARIMA-specific fields (optional, used when method is ARIMA-based)
+    arima_lower_bound = models.PositiveIntegerField(null=True, blank=True,
+                                                   help_text="ARIMA forecast lower confidence bound")
+    arima_upper_bound = models.PositiveIntegerField(null=True, blank=True,
+                                                   help_text="ARIMA forecast upper confidence bound")
+    
     # User tracking
     edited_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='edited_item_forecasts')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -151,6 +163,18 @@ class CustomerForecast(models.Model):
     generation_month = models.DateField()  # first day of month forecast was generated
     generation_batch_id = models.UUIDField()
     history_months_used = models.IntegerField(default=0)
+    
+    # Forecasting method and parameters
+    method = models.CharField(max_length=50, default='linear_regression', 
+                             help_text="Forecasting method used (linear_regression, arima, average, etc.)")
+    method_params = models.JSONField(default=dict, blank=True, 
+                                   help_text="Parameters and metadata for the forecasting method")
+    
+    # ARIMA-specific fields (optional, used when method is ARIMA-based)
+    arima_lower_bound = models.PositiveIntegerField(null=True, blank=True,
+                                                   help_text="ARIMA forecast lower confidence bound")
+    arima_upper_bound = models.PositiveIntegerField(null=True, blank=True,
+                                                   help_text="ARIMA forecast upper confidence bound")
     
     # User tracking
     edited_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='edited_customer_forecasts')

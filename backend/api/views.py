@@ -156,7 +156,18 @@ class FileUploadView(APIView):
 
 # Forecasting Views
 class GenerateForecastView(APIView):
-    """Generate forecasts for the user's company"""
+    """
+    Main forecast generation endpoint
+    Flow:
+    1. Fetch all historical sales data for the company
+    2. Segregate monthly and total for each item:
+       - If >=3 months data for item: Use ARIMA
+       - If <3 months data for item: Use linear extrapolation  
+    3. Segregate monthly and total for each item-customer combination:
+       - If >=3 months data for item-customer: Use ARIMA
+       - If <3 months data for item-customer: Use linear extrapolation
+    4. Save forecasts to ItemForecast and CustomerForecast tables
+    """
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
@@ -169,13 +180,16 @@ class GenerateForecastView(APIView):
             # Initialize forecasting service
             forecasting_service = ForecastingService(request.user.company)
             
-            # Generate forecasts
+            # Extract parameters
             months_to_forecast = serializer.validated_data.get('months_to_forecast', 3)
             run_month = serializer.validated_data.get('run_month', None)
             
+            # Generate forecasts using hybrid approach (3-month threshold logic)
+            # This fetches all historical data, segregates monthly, applies ARIMA/linear logic
             result = forecasting_service.generate_forecasts(
                 months_to_forecast=months_to_forecast,
-                run_month=run_month
+                run_month=run_month,
+                use_hybrid_logic=True  # Always use hybrid approach
             )
             
             if result['success']:
@@ -189,6 +203,7 @@ class GenerateForecastView(APIView):
                 'error': 'Failed to generate forecasts',
                 'detail': str(e)
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
 
 
 class ItemForecastUpdateView(generics.RetrieveUpdateAPIView):
