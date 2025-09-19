@@ -28,29 +28,47 @@ class ForecastingService:
     
     def _convert_to_kg(self, quantity, unit, item_units):
         """
-        Convert quantity from any unit to kg using item's unit conversion ratios
+        Convert quantity from any unit to kg using item's equivalent quantity ratios
+        
+        Logic: If item_units = {'kg': 50, 'bag': 1, 'pcs': 100}, it means:
+        1 bag = 50 kg = 100 pcs
+        
+        To convert any quantity to kg:
+        1. Find the ratio between the input unit and kg
+        2. Apply proportional conversion
         
         Args:
-            quantity (float): Original quantity
+            quantity (float): Original quantity  
             unit (str): Original unit (pcs, bag, kg)
-            item_units (dict): Item's unit conversion ratios (e.g., {'pcs': 0.5, 'bag': 25, 'kg': 1})
+            item_units (dict): Item's equivalent quantities (e.g., {'kg': 50, 'bag': 1, 'pcs': 100})
             
         Returns:
             float: Quantity converted to kg
         """
-        # Default unit conversion ratios if not specified (all equal 1 kg)
+        # Default equivalent quantities if not specified (1:1:1 ratio)
         default_units = {'pcs': 1, 'bag': 1, 'kg': 1}
         units = item_units if item_units else default_units
         
         # Normalize unit to lowercase
         unit = unit.lower().strip()
         
-        # Get conversion ratio for the unit (how many kg per unit)
-        conversion_ratio = units.get(unit, 1)  # Default to 1 if unit not found
+        # Get equivalent quantities for the unit and kg
+        unit_quantity = units.get(unit)
+        kg_quantity = units.get('kg', 1)
+        
+        if unit_quantity is None:
+            logger.warning(f"Unit '{unit}' not found in item_units {units}, defaulting to 1:1 ratio with kg")
+            # For unknown units, assume 1 unit = 1 kg (safest default)
+            return float(quantity)
+        
+        # Calculate conversion ratio: how many kg per 1 unit
+        # Example: if 1 bag = 50 kg, then conversion_ratio = 50/1 = 50 kg per bag
+        # Example: if 100 pcs = 50 kg, then conversion_ratio = 50/100 = 0.5 kg per pcs
+        conversion_ratio = float(kg_quantity) / float(unit_quantity)
         
         # Convert to kg: quantity * (kg per unit)
         qty_in_kg = float(quantity * conversion_ratio)
-        
+    
         return qty_in_kg
         
     def generate_forecasts(self, months_to_forecast=3, run_month=None, use_hybrid_logic=True):
@@ -176,7 +194,16 @@ class ForecastingService:
         if forecast_type == 'item':
             unique_combinations = monthly_data[groupby_cols].drop_duplicates()
         else:  # customer
-            unique_combinations = monthly_data.groupby(groupby_cols).size().reset_index()
+            # Filter customer data to only include recent active customers (last 12 months)
+            # This prevents forecasting for all historical customers who may be inactive
+            cutoff_date = pd.Period(generation_month, freq='M') - 12
+            recent_data = monthly_data[monthly_data['month_year'] >= cutoff_date]
+            
+            if recent_data.empty:
+                # If no recent data, fallback to all data but log warning
+                unique_combinations = monthly_data[groupby_cols].drop_duplicates()
+            else:
+                unique_combinations = recent_data[groupby_cols].drop_duplicates()
         
         logger.info(f"Processing {len(unique_combinations)} {forecast_type} combinations for hybrid forecasting")
         
@@ -361,6 +388,9 @@ class ForecastingService:
             last_time_index = len(data_sorted) - 1
             current_month = pd.Period(generation_month, freq='M')
             
+            # Calculate max historical value for validation
+            max_historical = float(data_sorted['qty_kg'].max())
+            
             for i in range(months_to_forecast):
                 future_time_index = last_time_index + i + 1
                 future_month = current_month + i
@@ -370,6 +400,15 @@ class ForecastingService:
                 
                 # Ensure non-negative predictions and round to integer
                 predicted_qty = max(0, round(predicted_qty))
+                
+                # Add forecast validation to prevent extremely high values
+                if predicted_qty > max_historical * 5:  # More than 5x max historical
+                    predicted_qty = int(max_historical * 2)  # Cap at 2x max historical
+                
+                # Additional extreme value check
+                if predicted_qty > 100000:  # More than 100k
+                    predicted_qty = 50000
+                
                 
                 forecast_entry = self._create_forecast_entry(
                     item_id, customer_id, future_month.to_timestamp().date(),

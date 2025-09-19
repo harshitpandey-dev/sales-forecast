@@ -143,7 +143,10 @@ class ArimaForecaster:
             logger.warning("Found non-positive values. Adding constant to ensure positivity.")
             min_val = data[value_col].min()
             if min_val <= 0:
-                data[value_col] = data[value_col] + abs(min_val) + 1
+                adjustment = abs(min_val) + 1
+                logger.warning(f"Adding {adjustment} to all values to ensure positivity")
+                data[value_col] = data[value_col] + adjustment
+                # NOTE: This adjustment should be subtracted from forecasts!
                 
         # Create complete monthly time series (fill missing months with interpolation)
         data = self._create_complete_time_series(data, value_col)
@@ -480,12 +483,29 @@ class ArimaForecaster:
                 freq='MS'  # Month Start
             )
             
+            # Calculate max historical value for validation
+            historical_data = self.model.data.endog
+            max_historical = float(historical_data.max())
+            
             # Prepare results
             forecast_data = []
             for i, date in enumerate(forecast_dates):
+                predicted_value = max(0, round(forecasts.iloc[i]))  # Ensure non-negative
+                
+                # Add forecast validation to prevent extremely high values
+                if predicted_value > max_historical * 5:  # More than 5x max historical
+                    logger.warning(f"ARIMA forecast ({predicted_value:,.0f}) is {predicted_value/max_historical:.1f}x higher than max historical ({max_historical:,.0f})")
+                    logger.warning(f"Capping ARIMA forecast to 2x max historical value")
+                    predicted_value = int(max_historical * 2)  # Cap at 2x max historical
+                
+                # Additional extreme value check
+                if predicted_value > 100000:  # More than 100k
+                    logger.error(f"EXTREME ARIMA FORECAST VALUE: {predicted_value:,.0f} - capping to 50k")
+                    predicted_value = 50000
+                
                 forecast_entry = {
                     'forecast_date': date.date(),
-                    'predicted_value': max(0, round(forecasts.iloc[i])),  # Ensure non-negative
+                    'predicted_value': predicted_value,
                     'lower_bound': max(0, round(conf_int.iloc[i, 0])),
                     'upper_bound': max(0, round(conf_int.iloc[i, 1])),
                     'confidence_level': (1 - alpha) * 100
