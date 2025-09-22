@@ -183,8 +183,8 @@ export default function ForecastsPage() {
 
         const convertedQty =
           record.qty *
-          (record?.item?.item_units[record?.unit] /
-            record?.item?.item_units["kg"] || 1);
+          (record?.item?.item_units["kg"] /
+            record?.item?.item_units[record?.unit] || 1);
 
         itemData[record.item?.item_name][month] += convertedQty;
       }
@@ -265,8 +265,8 @@ export default function ForecastsPage() {
         }
         const convertedQty =
           record.qty *
-          (record?.item?.item_units[record?.unit] /
-            record?.item?.item_units["kg"] || 1);
+          (record?.item?.item_units["kg"] /
+            record?.item?.item_units[record?.unit] || 1);
 
         customerData[record?.customer.customer_name][month] += convertedQty;
       }
